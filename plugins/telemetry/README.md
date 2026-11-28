@@ -87,5 +87,5 @@ Server-side guarantees (`foresight/telemetry.py::record_plugin_event`):
 - `fields` values are persisted to `~/.config/foresight/telemetry.json`
   locally and aggregated in `/ui/api/telemetry`; treat them as low-sensitivity
   metadata, not a content channel.
-- Gated-recall markers (FOR-1) appear **only when recall clears the
+- Gated-recall markers (FOR-1) appear **only when recall does not clear the
   confidence bar** — a gated turn shows the notice marker, not memories.

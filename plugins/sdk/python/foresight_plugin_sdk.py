@@ -516,6 +516,9 @@ class ForesightClient:
     ) -> None:
         """Record a plugin benefit/health event via ``/ui/api/telemetry/event`` (FOR-70).
 
+        Fail-safe like the rest of the SDK: an unreachable or erroring server is
+        reported as ``False`` and never interrupts the hook that emitted the event.
+
         ``fields`` must contain only small scalar values (counts, scores,
         booleans) — never memory content, titles, or bodies. See
         ``plugins/telemetry/README.md`` for the event catalog and privacy rules.
@@ -525,7 +528,7 @@ class ForesightClient:
             payload["latency_ms"] = latency_ms
         if fields:
             payload["fields"] = fields
-        self.post("/ui/api/telemetry/event", payload, timeout=2.0)
+        self._post_ok("/ui/api/telemetry/event", payload, 2.0)
 
     def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> str | None:
         """MCP ``tools/call`` against ``<base>/mcp``; returns joined text or None."""

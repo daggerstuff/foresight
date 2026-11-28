@@ -178,11 +178,11 @@ class TestSdkTrackEvent:
         captured: dict[str, Any] = {}
 
         class FakeClient(sdk.ForesightClient):
-            def post(self, path, payload, timeout=None):
+            def _post_ok(self, path, payload, timeout):
                 captured["path"] = path
                 captured["payload"] = payload
                 captured["timeout"] = timeout
-                return 200, {"ok": True}
+                return True
 
         client = FakeClient(credentials=sdk.Credentials(base_url="http://x"))
         client.track_event(
@@ -199,6 +199,14 @@ class TestSdkTrackEvent:
         jsonschema = pytest.importorskip("jsonschema")
         schema = json.loads(EVENT_SCHEMA_PATH.read_text())
         jsonschema.validate(payload, schema)
+
+    def test_track_event_never_raises(self):
+        class FailingClient(sdk.ForesightClient):
+            def post(self, *_args, **_kwargs):
+                raise sdk.ForesightError("server offline")
+
+        client = FailingClient(credentials=sdk.Credentials(base_url="http://x"))
+        assert client.track_event("capture.stored", plugin="hermes") is None
 
 
 class TestEventSchema:
