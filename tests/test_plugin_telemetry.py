@@ -22,6 +22,7 @@ from foresight.telemetry import (
     TelemetryStore,
     set_telemetry_store,
 )
+from foresight.tenant_context import get_current_account_id, set_current_account_id
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SDK_DIR = REPO_ROOT / "plugins" / "sdk" / "python"
@@ -106,6 +107,29 @@ class TestRecordPluginEvent:
         counts = reloaded.get_summary()["plugin_events"]["counts"]
         assert counts == {"plugin.health": 1}
 
+    def test_tenant_scoping(self, tmp_path: Path):
+        path = tmp_path / "telemetry.json"
+        store = TelemetryStore(file_path=path)
+        original = get_current_account_id()
+        try:
+            set_current_account_id("tenant-a")
+            store.record_plugin_event("recall.injected")
+            store.record_plugin_event("recall.injected")
+            set_current_account_id("tenant-b")
+            store.record_plugin_event("plugin.health")
+        finally:
+            set_current_account_id(original)
+
+        assert store.get_summary(tenant_id="tenant-a")["plugin_events"]["counts"] == {"recall.injected": 2}
+        scoped = store.get_summary(tenant_id="tenant-b")["plugin_events"]
+        assert scoped["counts"] == {"plugin.health": 1}
+        assert [event["event"] for event in scoped["recent"]] == ["plugin.health"]
+        assert store.get_summary()["plugin_events"]["counts"] == {"recall.injected": 2, "plugin.health": 1}
+
+        reloaded = TelemetryStore(file_path=path)
+        assert reloaded.get_summary(tenant_id="tenant-a")["plugin_events"]["counts"] == {"recall.injected": 2}
+        assert reloaded.get_summary(tenant_id="tenant-b")["plugin_events"]["counts"] == {"plugin.health": 1}
+
 
 @pytest.fixture(scope="module")
 def client():
@@ -116,8 +140,10 @@ def client():
 class TestTelemetryEventEndpoint:
     @pytest.fixture
     def api_key(self) -> str:
-        password = secrets.token_urlsafe(24)
-        user = get_auth_manager().create_user("telemetry_user", "telemetry@test.local", password)
+        manager = get_auth_manager()
+        user = manager.get_user_by_username("telemetry_user")
+        if user is None:
+            user = manager.create_user("telemetry_user", "telemetry@test.local", secrets.token_urlsafe(24))
         return user.api_key
 
     def _headers(self, api_key: str) -> dict[str, str]:
@@ -169,6 +195,23 @@ class TestTelemetryEventEndpoint:
         assert resp.status_code == HTTPStatus.OK
         plugin_events = resp.json()["telemetry"]["plugin_events"]
         assert plugin_events["counts"].get("plugin.health") == 1
+
+    @pytest.mark.usefixtures("telemetry_store")
+    def test_summary_is_scoped_to_the_caller_tenant(self, client: TestClient, api_key: str):
+        other_tenant = {"X-Tenant-Id": "tenant-b"}
+        my_tenant = {"X-Tenant-Id": "tenant-a"}
+        client.post(
+            "/ui/api/telemetry/event",
+            json={"event": "plugin.health", "plugin": "hermes", "fields": {"ok": True}},
+            headers={**self._headers(api_key), **other_tenant},
+        )
+
+        mine = client.get("/ui/api/telemetry", headers={**self._headers(api_key), **my_tenant})
+        theirs = client.get("/ui/api/telemetry", headers={**self._headers(api_key), **other_tenant})
+
+        assert mine.status_code == HTTPStatus.OK
+        assert mine.json()["telemetry"]["plugin_events"] == {"counts": {}, "recent": []}
+        assert theirs.json()["telemetry"]["plugin_events"]["counts"] == {"plugin.health": 1}
 
 
 class TestSdkTrackEvent:

@@ -20,6 +20,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .tenant_context import get_current_account_id
+
 logger = logging.getLogger("foresight_telemetry")
 
 # Rolling window of latency samples kept for percentile reporting.
@@ -72,6 +74,7 @@ class TelemetryData:
     reflect_cache_hits: int = 0
     reflect_cache_misses: int = 0
     plugin_event_counts: dict[str, int] = field(default_factory=dict)
+    plugin_event_counts_by_tenant: dict[str, dict[str, int]] = field(default_factory=dict)
     plugin_events_recent: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -107,6 +110,7 @@ class TelemetryStore:
                         reflect_cache_hits=raw.get("reflect_cache_hits", 0),
                         reflect_cache_misses=raw.get("reflect_cache_misses", 0),
                         plugin_event_counts=raw.get("plugin_event_counts", {}),
+                        plugin_event_counts_by_tenant=raw.get("plugin_event_counts_by_tenant", {}),
                         plugin_events_recent=raw.get("plugin_events_recent", []),
                     )
         except Exception as e:
@@ -263,6 +267,8 @@ class TelemetryStore:
 
         Only the event name, plugin/surface ids, latency, and sanitized
         scalar ``fields`` are persisted — never memory content or bodies.
+        Events are attributed to the tenant in whose request context they are
+        recorded, so a dashboard a tenant reads never shows another tenant's.
         """
         name = (event or "").strip()
         if not PLUGIN_EVENT_NAME_RE.fullmatch(name):
@@ -270,12 +276,15 @@ class TelemetryStore:
                 f"plugin event name must match {PLUGIN_EVENT_NAME_PATTERN} "
                 "(lowercase letters, digits, '_' and '.', starting with a letter)"
             )
+        tenant_key = (get_current_account_id() or "").strip()[:PLUGIN_EVENT_ID_MAX] or None
         entry: dict[str, Any] = {
             "event": name,
             "plugin": (plugin or "unknown").strip()[:PLUGIN_EVENT_ID_MAX] or "unknown",
             "surface": (surface or "unknown").strip()[:PLUGIN_EVENT_ID_MAX] or "unknown",
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
+        if tenant_key is not None:
+            entry["tenant"] = tenant_key
         if latency_ms is not None and math.isfinite(latency_ms):
             entry["latency_ms"] = round(latency_ms, 2)
         clean_fields = self._sanitize_plugin_event_fields(fields)
@@ -284,13 +293,36 @@ class TelemetryStore:
         with self._lock:
             self._data.last_updated = entry["ts"]
             self._data.plugin_event_counts[name] = self._data.plugin_event_counts.get(name, 0) + 1
+            if tenant_key is not None:
+                scoped = self._data.plugin_event_counts_by_tenant.setdefault(tenant_key, {})
+                scoped[name] = scoped.get(name, 0) + 1
             self._data.plugin_events_recent.append(entry)
             if len(self._data.plugin_events_recent) > MAX_RECENT_PLUGIN_EVENTS:
                 self._data.plugin_events_recent.pop(0)
             self._save_locked()
 
-    def get_summary(self) -> dict[str, Any]:
-        """Return structured telemetry dashboard data."""
+    def _plugin_event_view_locked(self, tenant_id: str | None) -> dict[str, Any]:
+        """Plugin events and counts for one tenant, or the whole store when unscoped."""
+
+        if tenant_id is None:
+            return {
+                "counts": dict(self._data.plugin_event_counts),
+                "recent": [dict(event) for event in self._data.plugin_events_recent],
+            }
+        key = tenant_id.strip()[:PLUGIN_EVENT_ID_MAX]
+        return {
+            "counts": dict(self._data.plugin_event_counts_by_tenant.get(key, {})),
+            "recent": [dict(event) for event in self._data.plugin_events_recent if event.get("tenant") == key],
+        }
+
+    def get_summary(self, tenant_id: str | None = None) -> dict[str, Any]:
+        """Return structured telemetry dashboard data.
+
+        ``tenant_id`` narrows the plugin event feed to that account: plugin events
+        belong to the tenant that recorded them, so the dashboard a tenant reads
+        never shows another tenant's. ``None`` returns the process-wide view used
+        by the local CLI.
+        """
         with self._lock:
             latencies = self._data.recent_latencies_ms
             avg_lat = sum(latencies) / len(latencies) if latencies else 0.0
@@ -326,10 +358,7 @@ class TelemetryStore:
                 "reflect_calls": self._data.reflect_calls,
                 "reflect_cache_hits": self._data.reflect_cache_hits,
                 "reflect_cache_misses": self._data.reflect_cache_misses,
-                "plugin_events": {
-                    "counts": dict(self._data.plugin_event_counts),
-                    "recent": list(self._data.plugin_events_recent),
-                },
+                "plugin_events": self._plugin_event_view_locked(tenant_id),
             }
 
 
