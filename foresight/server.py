@@ -11009,7 +11009,7 @@ async def ui_api_benchmark(_request: Any) -> Any:
 async def ui_api_telemetry(_request: Any) -> Any:
     """API endpoint for telemetry metrics and lifetime token savings."""
 
-    telemetry = get_telemetry_store().get_summary()
+    telemetry = get_telemetry_store().get_summary(tenant_id=get_current_account_id())
     cache_stats = get_context_cache().get_stats()
     return JSONResponse({"ok": True, "telemetry": telemetry, "cache": cache_stats})
 

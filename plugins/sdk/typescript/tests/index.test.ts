@@ -99,6 +99,16 @@ describe('env + credentials', () => {
     expect(creds.baseUrl).toBe('http://127.0.0.1:8764')
   })
 
+  it('loadCredentials prefers the configured identity over the environment', async () => {
+    process.env.FORESIGHT_IDENTITY = 'alice@acme'
+    const creds = await loadCredentials({
+      credentialsPath: '/nonexistent/credentials.env',
+      identity: 'bob@org',
+    })
+    expect(creds.identity).toBe('bob@org')
+    expect(creds.lane).toBe('bob')
+  })
+
   it('loadCredentials derives the lane from the credentials file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'foresight-sdk-'))
     const path = join(dir, 'credentials.env')

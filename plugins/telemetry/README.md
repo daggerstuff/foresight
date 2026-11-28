@@ -73,6 +73,9 @@ Server-side guarantees (`foresight/telemetry.py::record_plugin_event`):
   nested objects/lists dropped; non-finite numbers dropped.
 - Events aggregate into `plugin_event_counts` + a 100-entry recent ring,
   surfaced under `plugin_events` in `GET /ui/api/telemetry`.
+- Each event is attributed to the tenant of the request that recorded it: the
+  dashboard returns only the caller's tenant's counts and recent events, while
+  the no-argument store view the CLI reads stays process-wide.
 
 ## 3. Privacy rules
 
