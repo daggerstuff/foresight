@@ -35,25 +35,25 @@ classifiers = [
 ]
 
 dependencies = [
-  "fastmcp>=4.2.2",
+  "fastmcp>=4.2.6",
   # Imported directly (mcp.types.TextContent, mcp.server.auth) but otherwise
   # arrives transitively through fastmcp[client,server] — not a contract we own.
   # Lower bound is the 2.0 rename of CallToolResult.isError to is_error.
   "mcp>=2.3.0,<3.0.0",
   "python-dotenv>=1.2.4",
   # Lower bound is serialize_by_alias, so a manifest dump parses again as a manifest.
-  "pydantic>=2.11",
+  "pydantic>=2.14.4",
   "psycopg[binary,pool]>=3.3.9",
-  "redis>=8.1.0,<9.0",
+  "redis>=8.2.0,<9.0",
   "psycopg-pool>=3.3.3",
-  "httpx>=0.28.1,<1.0.0",
+  "httpx>=0.29.0,<1.0.0",
   "cryptography>=50.0.2",
 ]
 
 [project.optional-dependencies]
 cli = ["rich>=15.0.0"]
 tui = ["textual>=8.2.8"]
-redis = ["redis>=8.1.0"]
+redis = ["redis>=8.2.0"]
 # Local sentence embeddings (PIX-4701). Opt-in because fastembed pulls in
 # onnxruntime, whose wheels are large (~200MB) and missing on a few platforms;
 # a hard dependency would break installation there. With
@@ -63,7 +63,7 @@ embeddings = ["fastembed>=0.9.1"]
 # Document ingestion (PIX-4704). Opt-in and fully local: pypdf extracts text
 # from PDFs, pytesseract+Pillow OCR raster images (also needs the `tesseract`
 # binary on PATH). Kept optional so a bare install stays dependency-light.
-pdf = ["pypdf>=7.1.1"]
+pdf = ["pypdf>=7.2.0"]
 ocr = ["pytesseract>=0.3.13", "Pillow>=13.0.0"]
 documents = ["foresight[pdf,ocr]"]
 all = ["foresight[cli,tui,redis,embeddings,pdf,ocr]"]
@@ -108,7 +108,7 @@ dev = [
   "argon2-cffi>=25.1.0",
   "bcrypt>=5.0.0",
   "pillow>=13.0.0",
-  "pypdf>=7.1.1",
+  "pypdf>=7.2.0",
   "pytesseract>=0.3.13",
   "psycopg[binary]>=3.3.9",
   "psycopg-pool>=3.3.3",
