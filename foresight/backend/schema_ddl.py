@@ -834,6 +834,17 @@ MIGRATIONS: dict[int, list[str]] = {
     32: [
         "ALTER TABLE observations ADD COLUMN steps_checked_at TEXT",
     ],
+    33: [
+        # FOR-47 / PIX-5043 standing questions: pinned mental models with
+        # delta refresh. pinned=1 exempts the row from the reflective TTL
+        # (expires_at stays NULL); refresh_watermark records the created_at
+        # horizon the last delta refresh consumed so the next pass only
+        # considers memories written since.
+        "ALTER TABLE mental_models ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE mental_models ADD COLUMN refresh_watermark TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_mental_models_pinned "
+        "ON mental_models(tenant_id, user_id, pinned)",
+    ],
 }
 
 

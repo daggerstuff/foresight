@@ -8,6 +8,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from foresight.markdown_mirror import write_mirror
+from foresight.reflect import UserScope
 from foresight.server import (
     ManageMemoriesParams,
     MemoryAction,
@@ -123,9 +125,10 @@ class MemoryExportParams(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    output: str = Field(description="Output file path (.json or .jsonl)")
+    output: str = Field(description="Output file path (.json or .jsonl) or directory with --markdown")
     limit: int = Field(default=0, description="Max memories (0 = all)")
     category: str | None = Field(default=None, description="Filter by category")
+    markdown: bool = Field(default=False, description="Export the derived layer as a Markdown mirror tree")
     user_id: str | None = Field(default=None, description="User ID override")
 
 
@@ -276,10 +279,19 @@ def search(params: MemorySearchParams) -> None:
 
 
 def export(params: MemoryExportParams) -> None:
-    """Export memories to a JSON/JSONL file."""
+    """Export memories to a JSON/JSONL file, or the Markdown mirror with --markdown."""
     uid = _init_and_user(params.user_id)
 
     tenant_id = get_current_account_id()
+    if params.markdown:
+        scope = UserScope(user_id=uid, tenant_id=tenant_id)
+        result = write_mirror(scope, Path(params.output))
+        out.done(
+            f"Markdown mirror written to {result['root']} "
+            f"({len(result['written'])} written, {len(result['conflicted'])} conflicts)"
+        )
+        return
+
     conn = get_db_connection()
     if params.category:
         sql = "SELECT * FROM memories WHERE user_id = ? AND tenant_id = ? AND category = ? ORDER BY created_at DESC"
@@ -440,9 +452,10 @@ def _search_parser(parser: argparse.ArgumentParser) -> None:
 
 
 def _export_parser(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("output", help="Output file path (.json or .jsonl)")
+    parser.add_argument("output", help="Output file path (.json or .jsonl), or directory with --markdown")
     parser.add_argument("--limit", "-l", type=int, default=0, help="Max memories (0 = all)")
     parser.add_argument("--category", "-c", default=None, help="Filter by category")
+    parser.add_argument("--markdown", "-m", action="store_true", help="Write the derived-layer Markdown mirror tree")
     parser.add_argument("--user-id", "-u", default=None, help="User ID override")
 
 

@@ -24,6 +24,7 @@ from typing import Any
 
 from .config import DB_PATH, DB_URL
 from .connection_pool import get_pool
+from .reflect import refresh_pinned_mental_models
 
 logger = logging.getLogger("foresight_reflection_engine")
 
@@ -758,6 +759,21 @@ class ReflectionEngine:
                 )
 
         return insights
+
+    def refresh_pinned_questions(
+        self,
+        user_id: str,
+        tenant_id: str = "default",
+        agent_id: str | None = None,
+    ) -> dict[str, int]:
+        """Delta-refresh pinned mental models (standing questions, FOR-47).
+
+        Delegates to ``reflect.refresh_pinned_mental_models``: stale pinned
+        answers are recomputed in full, fresh ones only consume memories
+        created after their ``refresh_watermark``, gated by the cross-encoder
+        reranker when it is enabled.
+        """
+        return refresh_pinned_mental_models(user_id=user_id, tenant_id=tenant_id, agent_id=agent_id)
 
     def _store_reflection(
         self,

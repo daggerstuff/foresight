@@ -6,6 +6,25 @@ All notable changes to Foresight MCP are documented here.
 
 ### Added
 
+- **Standing questions (`foresight.reflect`, `foresight.server`, FOR-47..FOR-50):**
+  Mental models can now be pinned as standing questions
+  (`manage_mental_models` actions `pin`/`unpin`, REST parity). Pinned rows
+  carry `pinned` and `refresh_watermark` columns (schema v33), are exempt
+  from expiry, and are re-checked against memories created since the
+  watermark by `refresh_pinned_mental_models` — gated by the cross-encoder
+  reranker when enabled. Pinned question/answer pairs are injected into the
+  static lane at session start via a `[Standing questions]` section.
+- **Markdown mirror of the derived layer (`foresight.markdown_mirror`,
+  FOR-51..FOR-54):** `render_mirror`/`write_mirror` project the store into a
+  deterministic `tenant-*/user-*/project-*/agent-*/` Markdown tree (static and
+  dynamic profile, observations, standing questions, context blocks, approved
+  skills) where every page body lives inside `foresight:managed` markers.
+  Regeneration never clobbers human edits: edits inside managed blocks are
+  reported as proposals and can be filed into the review queue as
+  `category='mirror_proposal'` pending memories via
+  `submit_mirror_proposals`. Sensitive/encrypted rows render as redacted
+  stubs. CLI: `foresight memory export <dir> --markdown` and the `foresight
+  mirror` group (`sync`, `proposals`, `submit`).
 - **Rules as a never-truncated lane (`foresight.block_registry`, `foresight.context_blocks`, `foresight.injection_budget`, FOR-32):**
   Added a registered `rules` context block schema (`statement`, `strength`
   `must | must_not | should`, `applies_when`, `exception`, `source`), condition-

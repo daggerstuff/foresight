@@ -32,6 +32,7 @@ from . import llm_client
 from .config import DB_PATH
 from .connection_pool import get_db_connection, get_pool
 from .hybrid_retriever import HybridSearchOptions, get_hybrid_retriever
+from .reranker import get_reranker
 from .sql_helpers import join_sql_parts, placeholders
 
 logger = logging.getLogger("foresight_reflect")
@@ -300,6 +301,8 @@ def _mental_model_row(row: dict) -> dict[str, Any]:
         "stale": bool(row.get("stale", 0)),
         "degraded": bool(row.get("degraded", 0)),
         "synthesized_by": row.get("synthesized_by"),
+        "pinned": bool(row.get("pinned", 0)),
+        "refresh_watermark": row.get("refresh_watermark"),
     }
 
 
@@ -345,7 +348,12 @@ def store_mental_model(
     tenant_id: str,
     agent_id: str | None = None,
 ) -> str:
-    """Upsert a mental model for a reflect result. Returns the model id."""
+    """Upsert a mental model for a reflect result. Returns the model id.
+
+    Pinned models (standing questions) never expire: an existing ``pinned``
+    row keeps ``expires_at = NULL`` across reflect-driven upserts. Use
+    :func:`pin_question` to set the flag.
+    """
     qkey = question_key(question)
     now = datetime.now(UTC)
     now_iso = now.isoformat()
@@ -355,22 +363,26 @@ def store_mental_model(
     # CONFLICT match, so upsert is done as lookup-then-update-or-insert.
     if agent_id is None:
         existing = _fetch_one(
-            "SELECT id FROM mental_models WHERE tenant_id = ? AND user_id = ? AND question_key = ? "
+            "SELECT id, pinned FROM mental_models WHERE tenant_id = ? AND user_id = ? AND question_key = ? "
             "AND namespace_agent_id IS NULL",
             (tenant_id, user_id, qkey),
         )
     else:
         existing = _fetch_one(
-            "SELECT id FROM mental_models WHERE tenant_id = ? AND user_id = ? AND question_key = ? "
+            "SELECT id, pinned FROM mental_models WHERE tenant_id = ? AND user_id = ? AND question_key = ? "
             "AND namespace_agent_id = ?",
             (tenant_id, user_id, qkey, agent_id),
         )
+    was_pinned = bool(existing and existing.get("pinned"))
+    if was_pinned:
+        expires_at = None
     degraded = 1 if result.get("degraded") else 0
     synthesized_by = result.get("synthesized_by")
     if existing:
         _execute(
             "UPDATE mental_models SET question_text = ?, answer = ?, citations_json = ?, "
-            "expires_at = ?, stale = 0, last_hit_at = ?, degraded = ?, synthesized_by = ? WHERE id = ?",
+            "expires_at = ?, stale = 0, last_hit_at = ?, degraded = ?, synthesized_by = ?, "
+            "refresh_watermark = COALESCE(refresh_watermark, ?) WHERE id = ?",
             (
                 question,
                 result.get("answer", ""),
@@ -379,6 +391,7 @@ def store_mental_model(
                 now_iso,
                 degraded,
                 synthesized_by,
+                now_iso,
                 existing["id"],
             ),
         )
@@ -388,8 +401,8 @@ def store_mental_model(
         """INSERT INTO mental_models
         (id, tenant_id, user_id, namespace_agent_id, question_key, question_text,
          answer, citations_json, hit_count, last_hit_at, created_at, expires_at, stale,
-         degraded, synthesized_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)""",
+         degraded, synthesized_by, refresh_watermark)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?, ?)""",
         (
             model_id,
             tenant_id,
@@ -404,6 +417,7 @@ def store_mental_model(
             expires_at,
             degraded,
             synthesized_by,
+            now_iso,
         ),
     )
     return model_id
@@ -466,20 +480,46 @@ def list_mental_models(
     tenant_id: str,
     agent_id: str | None = None,
     limit: int = 50,
+    pinned: bool | None = None,
 ) -> list[dict]:
+    """List cached models, optionally narrowed to standing questions.
+
+    ``pinned=None`` keeps every model; ``pinned=True`` returns only standing
+    questions (including stale ones, so callers can see what needs a refresh).
+    """
+    pinned_frag = ""
+    pinned_params: list[Any] = []
+    if pinned is not None:
+        pinned_frag = "AND pinned = ? "
+        pinned_params = [1 if pinned else 0]
     if agent_id is None:
         rows = _fetch_all(
-            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND namespace_agent_id IS NULL "
-            "ORDER BY last_hit_at DESC LIMIT ?",
-            (tenant_id, user_id, limit),
+            join_sql_parts(
+                "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND namespace_agent_id IS NULL ",
+                pinned_frag,
+                "ORDER BY last_hit_at DESC LIMIT ?",
+            ),
+            (tenant_id, user_id, *pinned_params, limit),
         )
     else:
         rows = _fetch_all(
-            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND namespace_agent_id = ? "
-            "ORDER BY last_hit_at DESC LIMIT ?",
-            (tenant_id, user_id, agent_id, limit),
+            join_sql_parts(
+                "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND namespace_agent_id = ? ",
+                pinned_frag,
+                "ORDER BY last_hit_at DESC LIMIT ?",
+            ),
+            (tenant_id, user_id, agent_id, *pinned_params, limit),
         )
     return [_mental_model_row(r) for r in rows]
+
+
+def get_mental_model(model_id: str, *, user_id: str, tenant_id: str) -> dict | None:
+    """Fetch one mental model by id, scoped to its owner."""
+    row = _fetch_one(
+        "SELECT * FROM mental_models WHERE id = ? AND tenant_id = ? AND user_id = ?",
+        (model_id, tenant_id, user_id),
+    )
+    return _mental_model_row(row) if row else None
 
 
 def refresh_mental_model(model_id: str, *, user_id: str, tenant_id: str) -> dict | None:
@@ -521,3 +561,249 @@ def delete_mental_model(model_id: str, *, user_id: str, tenant_id: str) -> bool:
         return bool(cur.rowcount)
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Standing questions (pinned mental models, FOR-47 / PIX-5043)
+# ---------------------------------------------------------------------------
+
+PINNED_REFRESH_MAX_CANDIDATES = 50
+PINNED_REFRESH_TOP_K = 5
+PINNED_ANSWER_UPDATE_HEADER = "Update"
+
+
+def _pinned_lane_clause(agent_id: str | None, alias: str = "") -> tuple[str, list]:
+    """Lane predicate for pinned models: the caller's lane plus the shared lanes.
+
+    A caller with no agent lane sees only the shared lanes — never another
+    agent's standing questions — mirroring ``lookup_mental_model``.
+    """
+    prefix = f"{alias}." if alias else ""
+    shared = f"({prefix}namespace_agent_id IS NULL OR {prefix}namespace_agent_id = 'default')"
+    if agent_id is None or agent_id == "default":
+        return f"AND {shared}", []
+    return (
+        f"AND ({prefix}namespace_agent_id = ? OR {shared})",
+        [agent_id],
+    )
+
+
+def pin_question(
+    question: str,
+    *,
+    user_id: str,
+    tenant_id: str,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Create (or re-pin) a standing question and compute its first answer.
+
+    The model is a normal reflect cache entry with ``pinned=1``: it never
+    expires, is served in the static injection lane, and is kept current by
+    the delta refresh pass instead of the reflective TTL.
+    """
+    result = reflect(
+        question,
+        UserScope(user_id=user_id, tenant_id=tenant_id, agent_id=agent_id),
+    )
+    model_id = store_mental_model(question, result, user_id=user_id, tenant_id=tenant_id, agent_id=agent_id)
+    now_iso = datetime.now(UTC).isoformat()
+    _execute(
+        "UPDATE mental_models SET pinned = 1, expires_at = NULL, "
+        "refresh_watermark = COALESCE(refresh_watermark, ?) WHERE id = ?",
+        (now_iso, model_id),
+    )
+    row = _fetch_one(
+        "SELECT * FROM mental_models WHERE id = ? AND tenant_id = ? AND user_id = ?",
+        (model_id, tenant_id, user_id),
+    )
+    return _mental_model_row(row) if row else {"id": model_id}
+
+
+def unpin_mental_model(model_id: str, *, user_id: str, tenant_id: str) -> bool:
+    """Remove the pinned flag; the model rejoins the normal reflective TTL."""
+    now = datetime.now(UTC)
+    expires_at = (now + timedelta(days=mental_model_ttl_days())).isoformat()
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "UPDATE mental_models SET pinned = 0, expires_at = ?, refresh_watermark = NULL "
+            "WHERE id = ? AND tenant_id = ? AND user_id = ? AND pinned = 1",
+            (expires_at, model_id, tenant_id, user_id),
+        )
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+def list_pinned_mental_models(
+    *,
+    user_id: str,
+    tenant_id: str,
+    agent_id: str | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Fresh (non-stale) pinned models for static-lane injection."""
+    frag, params = _pinned_lane_clause(agent_id)
+    rows = _fetch_all(
+        join_sql_parts(
+            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? "
+            "AND pinned = 1 AND stale = 0 ",
+            frag,
+            " ORDER BY question_text LIMIT ?",
+        ),
+        (tenant_id, user_id, *params, limit),
+    )
+    return [_mental_model_row(r) for r in rows]
+
+
+def _delta_candidates(
+    *, user_id: str, tenant_id: str, watermark: str, agent_id: str | None
+) -> list[dict]:
+    # mental_models rows do not carry project scoping in the reflect path;
+    # memories do, so the delta scan applies the memory namespace clause.
+    ns_frag, ns_params = "", []
+    if agent_id is not None:
+        ns_frag = "AND (m.agent_id = ? OR m.agent_id IS NULL OR m.agent_id = 'default')"
+        ns_params = [agent_id]
+    return _fetch_all(
+        join_sql_parts(
+            "SELECT m.id, m.content, m.importance, m.created_at FROM memories m "
+            "WHERE m.tenant_id = ? AND m.user_id = ? AND m.is_ghost = 0 "
+            "AND m.expired_at IS NULL AND m.created_at > ? ",
+            ns_frag,
+            " ORDER BY m.created_at DESC LIMIT ?",
+        ),
+        (tenant_id, user_id, watermark, *ns_params, PINNED_REFRESH_MAX_CANDIDATES),
+    )
+
+
+def _gate_delta_memories(
+    question: str,
+    candidates: list[dict],
+) -> list[tuple[dict, float]]:
+    """Score delta candidates against the pinned question.
+
+    The cross-encoder reranker is the gate when enabled; without it the
+    deterministic fallback keeps the most important recent memories.
+    """
+    if not candidates:
+        return []
+    reranker = get_reranker()
+    if reranker is not None:
+        try:
+            scores = reranker.rerank(question, [str(c.get("content") or "") for c in candidates])
+            scored = [(c, float(s)) for c, s in zip(candidates, scores, strict=False) if float(s) > 0.0]
+            scored.sort(key=lambda pair: pair[1], reverse=True)
+            return scored[:PINNED_REFRESH_TOP_K]
+        except Exception:
+            logger.debug("pinned refresh rerank failed; using deterministic fallback", exc_info=True)
+    ranked = sorted(candidates, key=lambda c: float(c.get("importance") or 0.0), reverse=True)
+    return [(c, float(c.get("importance") or 0.0)) for c in ranked[:PINNED_REFRESH_TOP_K]]
+
+
+def _merge_citations(existing: list[dict], gated: list[tuple[dict, float]]) -> list[dict]:
+    merged = [c for c in existing if isinstance(c, dict) and c.get("memory_id")]
+    seen = {str(c["memory_id"]) for c in merged}
+    for mem, score in gated:
+        mid = str(mem.get("id") or "")
+        if not mid or mid in seen:
+            continue
+        excerpt = str(mem.get("content") or "").strip()
+        if len(excerpt) > MAX_CITATION_EXCERPT_CHARS:
+            excerpt = excerpt[:MAX_CITATION_EXCERPT_CHARS].rsplit(" ", 1)[0] + "…"
+        merged.append(
+            {
+                "memory_id": mid,
+                "content_excerpt": excerpt,
+                "score": round(score, 4),
+                "why_relevant": "delta refresh",
+            }
+        )
+        seen.add(mid)
+    return merged[-50:]
+
+
+def refresh_pinned_mental_models(
+    *,
+    user_id: str,
+    tenant_id: str,
+    agent_id: str | None = None,
+) -> dict[str, int]:
+    """Delta-refresh pinned mental models from memories newer than their watermark.
+
+    Stale pinned models get a full recompute (superseded evidence triggers
+    refresh); fresh ones only consider memories created after
+    ``refresh_watermark``, gated by the cross-encoder reranker when active.
+    """
+    frag, params = _pinned_lane_clause(agent_id)
+    rows = _fetch_all(
+        join_sql_parts(
+            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND pinned = 1 ",
+            frag,
+            " ORDER BY question_key",
+        ),
+        (tenant_id, user_id, *params),
+    )
+    stats = {"checked": 0, "refreshed": 0, "watermark_only": 0, "recomputed": 0}
+    now_iso = datetime.now(UTC).isoformat()
+    today = now_iso[:10]
+    for row in rows:
+        stats["checked"] += 1
+        model = _mental_model_row(row)
+        model_id = model["id"]
+        lane_agent = model.get("namespace_agent_id")
+        if model.get("stale"):
+            result = reflect(
+                model["question_text"],
+                UserScope(user_id=user_id, tenant_id=tenant_id, agent_id=lane_agent),
+            )
+            store_mental_model(
+                model["question_text"],
+                result,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                agent_id=lane_agent,
+            )
+            _execute(
+                "UPDATE mental_models SET refresh_watermark = ? WHERE id = ? AND tenant_id = ? AND user_id = ?",
+                (now_iso, model_id, tenant_id, user_id),
+            )
+            stats["recomputed"] += 1
+            continue
+
+        watermark = str(model.get("refresh_watermark") or model.get("created_at") or "1970-01-01T00:00:00+00:00")
+        candidates = _delta_candidates(
+            user_id=user_id, tenant_id=tenant_id, watermark=watermark, agent_id=lane_agent
+        )
+        gated = _gate_delta_memories(model["question_text"], candidates)
+        if not gated:
+            _execute(
+                "UPDATE mental_models SET refresh_watermark = ? WHERE id = ? AND tenant_id = ? AND user_id = ?",
+                (now_iso, model_id, tenant_id, user_id),
+            )
+            stats["watermark_only"] += 1
+            continue
+
+        citations = _merge_citations(model.get("citations") or [], gated)
+        citation_dicts = [
+            {
+                "memory_id": c["memory_id"],
+                "content_excerpt": c.get("content_excerpt", ""),
+                "score": c.get("score", 0.0),
+                "why_relevant": c.get("why_relevant", ""),
+            }
+            for c in citations
+        ]
+        delta_answer = _llm_answer(model["question_text"], citation_dicts[-PINNED_REFRESH_TOP_K:], user_id, tenant_id)
+        if delta_answer is None:
+            delta_answer = _extractive_answer(citation_dicts[-PINNED_REFRESH_TOP_K:])
+        prior = str(model.get("answer") or "").strip()
+        answer = f"{prior}\n\n{PINNED_ANSWER_UPDATE_HEADER} ({today}): {delta_answer}" if prior else delta_answer
+        _execute(
+            "UPDATE mental_models SET answer = ?, citations_json = ?, refresh_watermark = ?, "
+            "last_hit_at = ?, stale = 0 WHERE id = ? AND tenant_id = ? AND user_id = ?",
+            (answer, json.dumps(citations), now_iso, now_iso, model_id, tenant_id, user_id),
+        )
+        stats["refreshed"] += 1
+    return stats

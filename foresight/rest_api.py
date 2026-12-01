@@ -174,8 +174,9 @@ class MentalModelBody(BaseModel):
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    action: Literal["list", "refresh", "delete"] = Field(description="Action to perform")
-    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete")
+    action: Literal["list", "refresh", "delete", "pin", "unpin"] = Field(description="Action to perform")
+    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete/unpin")
+    question: str | None = Field(default=None, description="Question text for pin")
     agent_id: str | None = Field(default=None, description="Optional agent namespace lane")
     limit: int = Field(default=50, ge=1, le=250, description="Maximum models to return for list")
 
@@ -833,7 +834,12 @@ async def _handle_manage_mental_models(request: Request) -> Response:
         result = await run_in_threadpool(
             server.manage_mental_models,
             server.ManageMentalModelsParams(
-                user_id=user_id, action=body.action, model_id=body.model_id, agent_id=body.agent_id, limit=body.limit
+                user_id=user_id,
+                action=body.action,
+                model_id=body.model_id,
+                question=body.question,
+                agent_id=body.agent_id,
+                limit=body.limit,
             ),
         )
     finally:
