@@ -408,12 +408,18 @@ def split_managed(text: str) -> tuple[str, str]:
 
 
 def compose_page(existing: str | None, managed: str) -> str:
-    """Put a managed body back between the markers, keeping outside text."""
+    """Put a managed body back between the markers, keeping outside text.
+
+    Everything outside the markers belongs to the reader, so a page that already
+    exists without markers keeps its own text above the managed block. Only an
+    absent or blank page starts at the markers.
+    """
     if existing and MANAGED_START in existing and MANAGED_END in existing:
         head, rest = existing.split(MANAGED_START, 1)
         _, tail = rest.split(MANAGED_END, 1)
         return f"{head}{MANAGED_START}\n{managed}{MANAGED_END}{tail}"
-    return f"{MANAGED_START}\n{managed}{MANAGED_END}\n"
+    head = f"{existing.rstrip()}\n\n" if existing and existing.strip() else ""
+    return f"{head}{MANAGED_START}\n{managed}{MANAGED_END}\n"
 
 
 def _page_index(managed: str) -> dict[str, str]:

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 
 from foresight import llm_client, reflect as reflect_mod
+from foresight.encryption import ForesightEncryptionEngine
 from foresight.server import (
     USER_ID,
     InjectionView,
@@ -264,3 +267,66 @@ def test_watermark_falls_back_to_created_at_for_legacy_rows():
     assert stats["checked"] >= 1
     row = _model(model["id"])
     assert row["refresh_watermark"] is not None
+
+
+def test_answer_updates_stay_bounded():
+    answer = "the deploy freeze starts on fridays"
+    for day in range(reflect_mod.PINNED_ANSWER_MAX_UPDATES + 2):
+        answer = reflect_mod._append_answer_update(answer, f"delta {day}", f"2026-01-{day + 1:02d}")
+
+    base, updates = reflect_mod._split_answer_updates(answer)
+
+    assert base == "the deploy freeze starts on fridays"
+    assert len(updates) == reflect_mod.PINNED_ANSWER_MAX_UPDATES
+    assert f"delta {reflect_mod.PINNED_ANSWER_MAX_UPDATES + 1}" in updates[-1]
+    assert "delta 0 " not in answer
+
+
+def test_refresh_upsert_advances_the_watermark_so_deltas_stay_consumed():
+    _store(f"the vault rotates keys monthly ({datetime.now(UTC).isoformat()})")
+    model = _pin("how often does the vault rotate keys?")
+    before = _model(model["id"])["refresh_watermark"]
+
+    _store(f"the vault rotates keys every week ({datetime.now(UTC).isoformat()})")
+    # Serving a fresh answer refreshes through store_mental_model, which must move
+    # the watermark forward so the delta pass does not replay what it just read.
+    reflect_mod.refresh_mental_model(model["id"], user_id=USER_ID, tenant_id=TENANT)
+
+    assert _model(model["id"])["refresh_watermark"] > before
+
+    stats = reflect_mod.refresh_pinned_mental_models(user_id=USER_ID, tenant_id=TENANT)
+    assert stats["refreshed"] == 0
+    assert _model(model["id"])["refresh_watermark"] > before
+
+
+def test_delta_refresh_cites_plaintext_for_encrypted_memories(monkeypatch):
+    class _Reranker:
+        def rerank(self, _question, documents):
+            return [1.0 for _ in documents]
+
+    monkeypatch.setattr("foresight.reflect.get_reranker", _Reranker)
+
+    _store(f"the payroll vendor is acme-pay ({datetime.now(UTC).isoformat()})")
+    model = _pin("who is the payroll vendor?")
+
+    with patch.dict(os.environ, {"FORESIGHT_ENCRYPTION_KEY": "test-key-123"}, clear=True):
+        engine = ForesightEncryptionEngine()
+        monkeypatch.setattr("foresight.encryption.get_encryption_engine", lambda: engine)
+        memory_id = _store(
+            f"the payroll vendor moves to beta-pay ({datetime.now(UTC).isoformat()})",
+            is_sensitive=True,
+        )
+        stored = reflect_mod._fetch_all(
+            "SELECT content FROM memories WHERE id = ? AND tenant_id = ? AND user_id = ?",
+            (memory_id, TENANT, USER_ID),
+        )
+        assert stored[0]["content"].startswith("enc:v1:")
+
+        reflect_mod.refresh_pinned_mental_models(user_id=USER_ID, tenant_id=TENANT)
+
+    row = _model(model["id"])
+    citations = json.loads(row["citations_json"])
+    assert any(c["memory_id"] == memory_id for c in citations)
+    assert "beta-pay" in row["answer"]
+    assert "enc:v1:" not in row["citations_json"]
+    assert "enc:v1:" not in row["answer"]

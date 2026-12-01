@@ -31,6 +31,7 @@ from typing import Any
 from . import llm_client
 from .config import DB_PATH
 from .connection_pool import get_db_connection, get_pool
+from .encryption import decrypt_if_encrypted
 from .hybrid_retriever import HybridSearchOptions, get_hybrid_retriever
 from .reranker import get_reranker
 from .sql_helpers import join_sql_parts, placeholders
@@ -382,7 +383,7 @@ def store_mental_model(
         _execute(
             "UPDATE mental_models SET question_text = ?, answer = ?, citations_json = ?, "
             "expires_at = ?, stale = 0, last_hit_at = ?, degraded = ?, synthesized_by = ?, "
-            "refresh_watermark = COALESCE(refresh_watermark, ?) WHERE id = ?",
+            "refresh_watermark = ? WHERE id = ?",
             (
                 question,
                 result.get("answer", ""),
@@ -570,6 +571,7 @@ def delete_mental_model(model_id: str, *, user_id: str, tenant_id: str) -> bool:
 PINNED_REFRESH_MAX_CANDIDATES = 50
 PINNED_REFRESH_TOP_K = 5
 PINNED_ANSWER_UPDATE_HEADER = "Update"
+PINNED_ANSWER_MAX_UPDATES = 5
 
 
 def _pinned_lane_clause(agent_id: str | None, alias: str = "") -> tuple[str, list]:
@@ -663,7 +665,7 @@ def _delta_candidates(*, user_id: str, tenant_id: str, watermark: str, agent_id:
     if agent_id is not None:
         ns_frag = "AND (m.agent_id = ? OR m.agent_id IS NULL OR m.agent_id = 'default')"
         ns_params = [agent_id]
-    return _fetch_all(
+    rows = _fetch_all(
         join_sql_parts(
             "SELECT m.id, m.content, m.importance, m.created_at FROM memories m "
             "WHERE m.tenant_id = ? AND m.user_id = ? AND m.is_ghost = 0 "
@@ -673,6 +675,12 @@ def _delta_candidates(*, user_id: str, tenant_id: str, watermark: str, agent_id:
         ),
         (tenant_id, user_id, watermark, *ns_params, PINNED_REFRESH_MAX_CANDIDATES),
     )
+    # Delta excerpts reach rerankers, prompts, and stored citations, so the scan
+    # decrypts like every other memory read instead of carrying ciphertext.
+    return [
+        {**row, "content": decrypt_if_encrypted(row.get("content"), tenant_id=tenant_id, user_id=user_id)}
+        for row in rows
+    ]
 
 
 def _gate_delta_memories(
@@ -721,6 +729,25 @@ def _merge_citations(existing: list[dict], gated: list[tuple[dict, float]]) -> l
     return merged[-50:]
 
 
+def _split_answer_updates(answer: str) -> tuple[str, list[str]]:
+    """Split a pinned answer into its base text and its update segments."""
+    marker = f"\n\n{PINNED_ANSWER_UPDATE_HEADER} ("
+    base, *segments = answer.split(marker)
+    return base, [f"{PINNED_ANSWER_UPDATE_HEADER} ({segment}" for segment in segments]
+
+
+def _append_answer_update(prior: str, delta_answer: str, today: str) -> str:
+    """Append a delta update, keeping the base answer and the newest updates.
+
+    A pinned answer rides in every session's context block, so its history stays
+    bounded: the base answer plus the newest PINNED_ANSWER_MAX_UPDATES segments.
+    """
+    base, updates = _split_answer_updates(prior)
+    updates.append(f"{PINNED_ANSWER_UPDATE_HEADER} ({today}): {delta_answer}")
+    kept = updates[-PINNED_ANSWER_MAX_UPDATES:]
+    return "\n\n".join(([base] if base else []) + kept)
+
+
 def refresh_pinned_mental_models(
     *,
     user_id: str,
@@ -762,10 +789,6 @@ def refresh_pinned_mental_models(
                 tenant_id=tenant_id,
                 agent_id=lane_agent,
             )
-            _execute(
-                "UPDATE mental_models SET refresh_watermark = ? WHERE id = ? AND tenant_id = ? AND user_id = ?",
-                (now_iso, model_id, tenant_id, user_id),
-            )
             stats["recomputed"] += 1
             continue
 
@@ -794,7 +817,7 @@ def refresh_pinned_mental_models(
         if delta_answer is None:
             delta_answer = _extractive_answer(citation_dicts[-PINNED_REFRESH_TOP_K:])
         prior = str(model.get("answer") or "").strip()
-        answer = f"{prior}\n\n{PINNED_ANSWER_UPDATE_HEADER} ({today}): {delta_answer}" if prior else delta_answer
+        answer = _append_answer_update(prior, delta_answer, today)
         _execute(
             "UPDATE mental_models SET answer = ?, citations_json = ?, refresh_watermark = ?, "
             "last_hit_at = ?, stale = 0 WHERE id = ? AND tenant_id = ? AND user_id = ?",

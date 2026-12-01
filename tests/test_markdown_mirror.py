@@ -129,6 +129,42 @@ def test_managed_block_edit_surfaces_as_proposal(tmp_path: Path):
     assert "human note" in page.read_text()
 
 
+def test_first_sync_keeps_reader_text_above_the_managed_block(tmp_path: Path):
+    _store_static(f"the carried fact echo ({datetime.now(UTC).isoformat()})")
+
+    root = tmp_path / "mirror"
+    root.mkdir()
+    readme = root / "README.md"
+    readme.write_text("# my mirror notes\n\nkeep me\n")
+
+    result = mm.write_mirror(SCOPE, root)
+
+    text = readme.read_text()
+    assert "keep me" in text
+    assert mm.MANAGED_START in text
+    assert "README.md" in result["written"]
+
+    # A second sync leaves the reader's text alone and rewrites nothing.
+    again = mm.write_mirror(SCOPE, root)
+    assert again["unchanged"]
+    assert readme.read_text() == text
+
+
+def test_existing_blank_page_is_filled_on_first_sync(tmp_path: Path):
+    _store_static(f"the blank fact golf ({datetime.now(UTC).isoformat()})")
+
+    root = tmp_path / "mirror"
+    root.mkdir()
+    readme = root / "README.md"
+    readme.write_text("")
+
+    result = mm.write_mirror(SCOPE, root)
+
+    assert "README.md" in result["written"]
+    assert mm.MANAGED_START in readme.read_text()
+    assert result["conflicted"] == []
+
+
 def test_submit_mirror_proposals_files_pending_review_memory(tmp_path: Path):
     _store_static(f"the proposal fact echo ({datetime.now(UTC).isoformat()})")
 
