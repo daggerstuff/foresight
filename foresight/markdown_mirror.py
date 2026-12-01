@@ -491,15 +491,13 @@ def write_mirror(scope: UserScope, root: Path | str, config: MirrorConfig | None
         target = root / page.path
         existing = target.read_text(encoding="utf-8") if target.exists() else None
         baseline = (previous.get(page.path) or {}).get("managed")
-        current_managed = split_managed(existing)[0] if existing else None
+        current_managed = "" if existing is None else split_managed(existing)[0]
 
         if existing is not None and baseline is not None and current_managed != baseline:
             edits = diff_managed(baseline, current_managed)
             for edit in edits:
                 edit["page"] = page.path
-                edit["proposal_id"] = _content_key(
-                    f"{page.path}\0{edit['kind']}\0{edit['before']}\0{edit['after']}"
-                )
+                edit["proposal_id"] = _content_key(f"{page.path}\0{edit['kind']}\0{edit['before']}\0{edit['after']}")
                 proposals.append(edit)
             conflicted.append(page.path)
             next_files[page.path] = {"managed": baseline}

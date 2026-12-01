@@ -82,7 +82,7 @@ from foresight.markdown_mirror import render_mirror, write_mirror
 from foresight.reflect import UserScope
 
 scope = UserScope(user_id="vivi", tenant_id="default")
-pages = render_mirror(scope)            # pure render, no writes
+pages = render_mirror(scope)  # pure render, no writes
 result = write_mirror(scope, "./foresight-memory")
 ```
 

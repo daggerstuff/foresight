@@ -357,7 +357,7 @@ def store_mental_model(
     qkey = question_key(question)
     now = datetime.now(UTC)
     now_iso = now.isoformat()
-    expires_at = (now + timedelta(days=mental_model_ttl_days())).isoformat()
+    expires_at: str | None = (now + timedelta(days=mental_model_ttl_days())).isoformat()
     citations_json = json.dumps(result.get("citations", []))
     # namespace_agent_id is nullable and NULLs never satisfy a UNIQUE/ON
     # CONFLICT match, so upsert is done as lookup-then-update-or-insert.
@@ -647,8 +647,7 @@ def list_pinned_mental_models(
     frag, params = _pinned_lane_clause(agent_id)
     rows = _fetch_all(
         join_sql_parts(
-            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? "
-            "AND pinned = 1 AND stale = 0 ",
+            "SELECT * FROM mental_models WHERE tenant_id = ? AND user_id = ? AND pinned = 1 AND stale = 0 ",
             frag,
             " ORDER BY question_text LIMIT ?",
         ),
@@ -657,9 +656,7 @@ def list_pinned_mental_models(
     return [_mental_model_row(r) for r in rows]
 
 
-def _delta_candidates(
-    *, user_id: str, tenant_id: str, watermark: str, agent_id: str | None
-) -> list[dict]:
+def _delta_candidates(*, user_id: str, tenant_id: str, watermark: str, agent_id: str | None) -> list[dict]:
     # mental_models rows do not carry project scoping in the reflect path;
     # memories do, so the delta scan applies the memory namespace clause.
     ns_frag, ns_params = "", []
@@ -773,9 +770,7 @@ def refresh_pinned_mental_models(
             continue
 
         watermark = str(model.get("refresh_watermark") or model.get("created_at") or "1970-01-01T00:00:00+00:00")
-        candidates = _delta_candidates(
-            user_id=user_id, tenant_id=tenant_id, watermark=watermark, agent_id=lane_agent
-        )
+        candidates = _delta_candidates(user_id=user_id, tenant_id=tenant_id, watermark=watermark, agent_id=lane_agent)
         gated = _gate_delta_memories(model["question_text"], candidates)
         if not gated:
             _execute(

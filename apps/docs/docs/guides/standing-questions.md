@@ -17,9 +17,7 @@ cadences, on-call rotations, "who owns X" — rather than one-off reflections.
 ```python
 from foresight.server import ManageMentalModelsParams, manage_mental_models
 
-result = manage_mental_models(
-    ManageMentalModelsParams(action="pin", question="when does the release train leave?")
-)
+result = manage_mental_models(ManageMentalModelsParams(action="pin", question="when does the release train leave?"))
 print(result)
 ```
 

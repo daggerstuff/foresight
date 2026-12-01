@@ -842,8 +842,7 @@ MIGRATIONS: dict[int, list[str]] = {
         # considers memories written since.
         "ALTER TABLE mental_models ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE mental_models ADD COLUMN refresh_watermark TEXT",
-        "CREATE INDEX IF NOT EXISTS idx_mental_models_pinned "
-        "ON mental_models(tenant_id, user_id, pinned)",
+        "CREATE INDEX IF NOT EXISTS idx_mental_models_pinned ON mental_models(tenant_id, user_id, pinned)",
     ],
 }
 

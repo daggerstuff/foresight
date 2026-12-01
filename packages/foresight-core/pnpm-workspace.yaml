@@ -1,5 +1,7 @@
 overrides:
   source-map-js: 1.2.2
   minimatch: 11.0.8
+  # GHSA-ghv9-86vm-4v8m: command injection on Windows via batch spawning.
+  cross-spawn: 7.1.2
 allowBuilds:
   esbuild: true

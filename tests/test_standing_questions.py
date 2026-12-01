@@ -105,9 +105,7 @@ def test_manage_mental_models_pin_and_unpin_actions():
     _store(f"the incident channel is #ops ({datetime.now(UTC).isoformat()})")
 
     pinned = json.loads(
-        manage_mental_models(
-            ManageMentalModelsParams(action="pin", question="which channel handles incidents?")
-        )
+        manage_mental_models(ManageMentalModelsParams(action="pin", question="which channel handles incidents?"))
     )
     assert pinned["ok"] is True
     assert pinned["model"]["pinned"] is True
@@ -233,9 +231,7 @@ def test_pinned_lane_includes_shared_and_own_agent_lanes():
 
     shared_ids = {
         m["id"]
-        for m in reflect_mod.list_pinned_mental_models(
-            user_id=USER_ID, tenant_id=TENANT, agent_id="_test_agent_"
-        )
+        for m in reflect_mod.list_pinned_mental_models(user_id=USER_ID, tenant_id=TENANT, agent_id="_test_agent_")
     }
     assert {shared["id"], own["id"]} <= shared_ids
 
