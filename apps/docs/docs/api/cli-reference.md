@@ -48,8 +48,26 @@ foresight synthesize [options]
 foresight reflect [options]
 foresight analysis diff <memory_id> <version1> <version2>
 foresight analysis rollback <memory_id> <version>
+foresight memory export <output> [--markdown]
 foresight status
 ```
+
+`foresight memory export <dir> --markdown` (or `-m`) writes the derived-layer
+Markdown mirror tree instead of a JSON/JSONL file. See
+[Markdown Mirror](../guides/markdown-mirror).
+
+## Markdown mirror commands
+
+```bash
+foresight mirror sync <directory> [--user-id <id>]
+foresight mirror proposals <directory> [--user-id <id>]
+foresight mirror submit <directory> [--dry-run] [--user-id <id>]
+```
+
+`sync` regenerates the mirror and reports managed-block edits as proposals;
+`proposals` diffs the tree against the last rendered baseline without
+writing; `submit` files each edit into the review queue as a pending
+`mirror_proposal` memory.
 
 ## Context block commands
 

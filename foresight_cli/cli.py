@@ -31,6 +31,7 @@ from .commands import (
     eval as eval_cmd,
     graph,
     memory,
+    mirror,
     retention,
     rrf,
     security,
@@ -89,6 +90,7 @@ _GROUPS = (
     ("decay", "Decay, strength, recovery, and relevance.", decay),
     ("retention", "Inspect and set declarative retention policies.", retention),
     ("skills", "Crystallize, list, verify, review, and export SKILL.md packages.", skills),
+    ("mirror", "Markdown mirror of the derived layer: diff edits, submit proposals.", mirror),
 )
 
 _ALIASES = (

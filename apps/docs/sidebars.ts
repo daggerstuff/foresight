@@ -25,6 +25,8 @@ const sidebars: SidebarsConfig = {
         'guides/storing-memories',
         'guides/querying-memories',
         'guides/managing-blocks',
+        'guides/standing-questions',
+        'guides/markdown-mirror',
         'guides/setting-up-hooks',
         'guides/real-time-updates',
       ],

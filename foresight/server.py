@@ -527,9 +527,13 @@ class CurationRunAction(BaseModel):
 class MentalModelAction(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
-    action: Literal["list", "refresh", "delete"] = Field(description="Action to perform")
-    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete")
+    action: Literal["list", "refresh", "delete", "pin", "unpin"] = Field(description="Action to perform")
+    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete/unpin")
+    question: str | None = Field(default=None, description="Question text for pin")
     agent_id: str | None = Field(default=None, description="Optional agent namespace lane")
+    pinned: bool | None = Field(
+        default=None, description="Filter the list to standing questions (pinned) or cache-only models"
+    )
     limit: int = Field(default=50, ge=1, le=250, description="Maximum models to return for list")
 
 
@@ -912,11 +916,15 @@ class ManageMentalModelsParams(BaseModel):
         default=None, description="Action model (action, model_id, agent_id, limit)"
     )
     user_id: str | None = Field(default=None, description="Optional user ID override")
-    action: Literal["list", "refresh", "delete"] | None = Field(
+    action: Literal["list", "refresh", "delete", "pin", "unpin"] | None = Field(
         default=None, description="Action to perform (fallback when options is not provided)"
     )
-    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete")
+    model_id: str | None = Field(default=None, description="Mental model ID for refresh/delete/unpin")
+    question: str | None = Field(default=None, description="Question text for pin")
     agent_id: str | None = Field(default=None, description="Optional agent namespace lane")
+    pinned: bool | None = Field(
+        default=None, description="Filter the list to standing questions (pinned) or cache-only models"
+    )
     limit: int = Field(default=50, description="Maximum models to return for list")
 
 
@@ -4187,19 +4195,46 @@ def _mental_model_delete(model_id: str, uid: str, tenant_id: str) -> str:
     return _tool_response(ok=True, action="delete", model_id=model_id)
 
 
+def _mental_model_unpin(model_id: str, uid: str, tenant_id: str) -> str:
+    """Unpin a standing question and return its JSON envelope."""
+    unpinned = reflect_mod.unpin_mental_model(model_id, user_id=uid, tenant_id=tenant_id)
+    if not unpinned:
+        return _tool_error("mental_models", f"pinned mental model {model_id} not found")
+    model = reflect_mod.get_mental_model(model_id, user_id=uid, tenant_id=tenant_id)
+    return _tool_response(ok=True, action="unpin", model_id=model_id, model=model)
+
+
+def _mental_model_pin(question: str | None, agent_id: str | None, uid: str, tenant_id: str) -> str:
+    """Pin a standing question and return its JSON envelope."""
+    if not question:
+        return _tool_error("mental_models", "question is required for 'pin'")
+    model = reflect_mod.pin_question(question, user_id=uid, tenant_id=tenant_id, agent_id=agent_id)
+    return _tool_response(ok=True, action="pin", model=model)
+
+
 def _run_mental_model_action(options: MentalModelAction, uid: str, tenant_id: str) -> str:
     """Run one mental-model action and return its JSON envelope."""
     if options.action == "list":
         models = reflect_mod.list_mental_models(
-            user_id=uid, tenant_id=tenant_id, agent_id=options.agent_id, limit=options.limit
+            user_id=uid,
+            tenant_id=tenant_id,
+            agent_id=options.agent_id,
+            limit=options.limit,
+            pinned=options.pinned,
         )
         return _tool_response(ok=True, action="list", models=models, count=len(models))
+
+    if options.action == "pin":
+        return _mental_model_pin(options.question, options.agent_id, uid, tenant_id)
 
     if not options.model_id:
         return _tool_error("mental_models", f"model_id is required for '{options.action}'")
 
     if options.action == "refresh":
         return _mental_model_refresh(options.model_id, uid, tenant_id)
+
+    if options.action == "unpin":
+        return _mental_model_unpin(options.model_id, uid, tenant_id)
 
     return _mental_model_delete(options.model_id, uid, tenant_id)
 
@@ -4242,7 +4277,9 @@ def manage_mental_models(
             options = MentalModelAction(
                 action=params.action,
                 model_id=params.model_id,
+                question=params.question,
                 agent_id=params.agent_id,
+                pinned=params.pinned,
                 limit=params.limit,
             )
         except Exception as exc:
@@ -4928,6 +4965,13 @@ def process_session_transcript(
         )
     except Exception:
         logger.exception("Episode capture failed for session %s", session_id)
+
+    # FOR-47: delta-refresh pinned mental models (standing questions) in the
+    # background at session end. Never allowed to break transcript processing.
+    try:
+        get_reflection_engine().refresh_pinned_questions(uid, tenant_id)
+    except Exception:
+        logger.debug("Pinned mental model refresh failed for user %s", uid, exc_info=True)
 
     # This call stores memories and distils context, so a query injected
     # before it must not be served from the injection cache.
@@ -6697,6 +6741,42 @@ def _rule_lines(view: InjectionView) -> list[str]:
     return ["[Rules]", *[f"- {r.format_line()}" for r in rules]]
 
 
+def _pinned_answer_lane_items(view: InjectionView) -> list[LaneItem]:
+    """Pinned mental-model answers for the static lane (FOR-47 / FOR-50).
+
+    Standing questions are served with zero retrieval: the refresh job keeps
+    them current in the background, so injection only reads the stored rows.
+    """
+    try:
+        pinned = reflect_mod.list_pinned_mental_models(
+            user_id=view.uid, tenant_id=view.tenant_id, agent_id=view.agent_id, limit=10
+        )
+    except Exception:
+        logger.debug("pinned mental model lookup failed", exc_info=True)
+        return []
+    items: list[LaneItem] = []
+    for model in pinned:
+        answer = str(model.get("answer") or "").strip()
+        if not answer:
+            continue
+        items.append(
+            LaneItem(
+                id=f"standing_question:{model['id']}",
+                content=f"Q: {model.get('question_text', '')}\nA: {answer}",
+                score=0.85,
+                lane=Lane.STATIC,
+            )
+        )
+    return items
+
+
+def _pinned_answer_lines(view: InjectionView) -> list[str]:
+    items = _pinned_answer_lane_items(view)
+    if not items:
+        return []
+    return ["[Standing questions]", *[f"- {item.content}" for item in items]]
+
+
 def _format_static_and_safety_lanes(view: InjectionView) -> str:
     """Format rules, static, and safety lanes for inclusion during gated recall."""
     block_agent = get_context_block_agent(view.uid, view.tenant_id, view.agent_id, view.project)
@@ -6710,6 +6790,7 @@ def _format_static_and_safety_lanes(view: InjectionView) -> str:
         lane_items[Lane.STATIC].append(
             LaneItem(id="user_preferences", content=user_prefs.content, score=0.9, lane=Lane.STATIC)
         )
+    lane_items[Lane.STATIC].extend(_pinned_answer_lane_items(view))
     safety = block_agent.state.get_block("safety") or block_agent.state.get_block("safety_notes")
     if safety and not safety.is_empty():
         lane_items[Lane.SAFETY].append(LaneItem(id="safety", content=safety.content, score=1.0, lane=Lane.SAFETY))
@@ -6763,6 +6844,7 @@ def _format_injection_output(view: InjectionView) -> str:
     lines = _join_sections(
         [
             _rule_lines(view),
+            _pinned_answer_lines(view),
             _memory_context_lines(view.memories),
             _context_block_lines(view.uid, view.tenant_id, view.terms, view.agent_id, view.project),
             _observation_lines(view.uid, view.tenant_id, view.agent_id, view.project),
@@ -6793,6 +6875,7 @@ def _format_injection_output_budgeted(view: InjectionView, budget: InjectionBudg
         lane_items[Lane.STATIC].append(
             LaneItem(id="user_preferences", content=user_prefs.content, score=0.9, lane=Lane.STATIC)
         )
+    lane_items[Lane.STATIC].extend(_pinned_answer_lane_items(view))
 
     project_ctx = block_agent.state.get_block("project_context")
     pending = block_agent.state.get_block(PENDING_ITEMS)
