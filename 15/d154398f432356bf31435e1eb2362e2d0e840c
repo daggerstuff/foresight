@@ -1,0 +1,154 @@
+foresight_cli/cli.py
+  s_80fbae51ce0bcd::t_535a1578f70caa 93
+  s_80fbae51ce0bcd::t_79eb42993e9006 34
+foresight/rest_api.py
+  s_80fbae51ce0bcd::t_5fcc0f15f86199 177-179
+  s_80fbae51ce0bcd::t_73122f1f8dcce4 837-842
+foresight/markdown_mirror.py
+  s_80fbae51ce0bcd::t_07b2feb35d3922 9-15,17,20-22,30,33,83-84,124,166-167,184-185,187,200-202,220,231,272,276-277,360-361,371-372,422,440,445-446,450-451,453-454,464-465,477,502,528,533,541,553,556,559
+  s_80fbae51ce0bcd::t_6c969cc567d07e 85-99
+  s_80fbae51ce0bcd::t_172b467f2d788a 380-385
+  s_80fbae51ce0bcd::t_87e0be8896875e 278-321
+  s_80fbae51ce0bcd::t_2079a3bc591158 58
+  s_80fbae51ce0bcd::t_a101dca60d3ce3 27
+  s_80fbae51ce0bcd::t_2a482dc0af7a42 396-401,406-407
+  s_80fbae51ce0bcd::t_9a394a4fec7338 352-359,363-370,373
+  s_80fbae51ce0bcd::t_a2f66013453407 16
+  s_80fbae51ce0bcd::t_d96922b3b0b358 23-26,28-29
+  s_80fbae51ce0bcd::t_aadf2b5336bbf6 203-217
+  s_80fbae51ce0bcd::t_1937ac0df15065 31-32
+  s_80fbae51ce0bcd::t_1e5268282e8498 47
+  s_80fbae51ce0bcd::t_3281f4b94aba5f 19
+  s_b33e731578a75c::t_4038212ad85d69 570-671
+  s_80fbae51ce0bcd::t_a82746ee6ca3cf 6-8
+  s_80fbae51ce0bcd::t_78fd1b05d8baba 18
+  s_80fbae51ce0bcd::t_f851e1a253b22b 34-36,44-46
+  s_80fbae51ce0bcd::t_a85c8c5edc70ab 48-50,55-57
+  s_80fbae51ce0bcd::t_50a689f1d86d0d 59-61,80-82
+  s_80fbae51ce0bcd::t_cf563b944cfa97 100-102,121-123
+  s_80fbae51ce0bcd::t_0a69edf7c82d8a 125-127,163-165
+  s_80fbae51ce0bcd::t_b10b52407a7e5b 168-170,181-183
+  s_80fbae51ce0bcd::t_3ad25cc0cc2cb5 186
+  s_80fbae51ce0bcd::t_09fe25f38336bc 188-190,197-199
+  s_80fbae51ce0bcd::t_7c6b6866dd5b38 218-219
+  s_80fbae51ce0bcd::t_3171142b47672d 221-223,228-230
+  s_80fbae51ce0bcd::t_f0cdd0078a1662 232-234,269-271
+  s_80fbae51ce0bcd::t_06b3af11ac220c 273-275
+  s_80fbae51ce0bcd::t_22ef8669009767 322-324,349-351
+  s_80fbae51ce0bcd::t_557d1014aeb0af 362
+  s_80fbae51ce0bcd::t_cf37bc5940cec3 374-379
+  s_80fbae51ce0bcd::t_afbd93e0b3ec2a 386-388,393-395
+  s_80fbae51ce0bcd::t_1ed872df363555 402-405
+  s_80fbae51ce0bcd::t_611a46bae1f09e 408-410,419-421
+  s_80fbae51ce0bcd::t_ffc69cfef73b40 423-425,437-439
+  s_80fbae51ce0bcd::t_6199a9ee11c746 441-444
+  s_80fbae51ce0bcd::t_3fba7014a1d2f2 447-449
+  s_80fbae51ce0bcd::t_9650afdc4b4aa2 452
+  s_80fbae51ce0bcd::t_75514b32d78c0b 455-457,461-463
+  s_80fbae51ce0bcd::t_ccde6ae9bcb305 466-468,474-476
+  s_80fbae51ce0bcd::t_8e67f9a80e022b 478-480,499-501
+  s_80fbae51ce0bcd::t_aa536e2aa73827 503-505,525-527
+  s_80fbae51ce0bcd::t_8077393526abda 529-532
+  s_80fbae51ce0bcd::t_73a079787f3df5 534-536,538-540
+  s_80fbae51ce0bcd::t_a1198cfacc4aaa 542-544,550-552
+  s_80fbae51ce0bcd::t_0965e2ada52623 554-555
+  s_80fbae51ce0bcd::t_85b9deea36f017 557-558
+CHANGELOG.md
+  s_80fbae51ce0bcd::t_a426780a49983a 9-27
+foresight_cli/commands/mirror.py
+  s_80fbae51ce0bcd::t_7306e6e480fa6e 12,19-21
+  s_80fbae51ce0bcd::t_3e2a783e45bde2 2-5,7-9,13-18,22-23,27,32-33,35-37,40-42,44-46,56,61,74-76,78-80,82-86,90
+  s_80fbae51ce0bcd::t_a0190ebe75a47d 1,6,10-11,24-26,28-31,34,38-39,43,47-55,57-60,62-73,77,81,87-89
+apps/docs/docs/guides/markdown-mirror.md
+  s_80fbae51ce0bcd::t_91d8af2d98faef 1-96
+tests/test_standing_questions.py
+  s_80fbae51ce0bcd::t_714f94fa96a868 110,192-238
+  s_80fbae51ce0bcd::t_729de68c98851e 17-22
+  s_80fbae51ce0bcd::t_78fec26e9b70ef 1-16,23-109,111-191,239-270
+apps/docs/docs/api/cli-reference.md
+  s_80fbae51ce0bcd::t_b9b4bc45458cd7 51,55-70
+  s_80fbae51ce0bcd::t_e6a114d9a31f2a 71
+apps/docs/docs/guides/standing-questions.md
+  s_80fbae51ce0bcd::t_b0625fc2b3106e 1-17,19-20,22-25,29-34,37-41,43-70
+  s_80fbae51ce0bcd::t_8a9ea9c51863eb 18,21,26-28,35-36,42
+foresight_cli/commands/memory.py
+  s_80fbae51ce0bcd::t_7b1babb9b0ae73 287-292
+  s_80fbae51ce0bcd::t_5defde1142a15b 455,458
+  s_80fbae51ce0bcd::t_5042fc2e0cd7f1 128,131
+  s_80fbae51ce0bcd::t_02ace85d477891 282,286,293-294
+  s_80fbae51ce0bcd::t_ea541967b2588f 11-12
+foresight/backend/schema_ddl.py
+  s_80fbae51ce0bcd::t_a5b37ad9027f9d 837-847
+tests/test_markdown_mirror.py
+  s_80fbae51ce0bcd::t_c5fe534599c70f 73-76
+  s_80fbae51ce0bcd::t_2a76b9442d6cd6 11,18-22
+  s_80fbae51ce0bcd::t_a9a6ae7c87d0b3 118
+  s_80fbae51ce0bcd::t_c012ba3cd19e78 1-10,12-17,23-50,56-71,77-81,83-98,100-110,112-117,119-132,134-138,140-187
+  s_80fbae51ce0bcd::t_89c8ec38e71384 51-55
+  s_80fbae51ce0bcd::t_9d986b1fe78fd4 139
+  s_80fbae51ce0bcd::t_a691fb19b1f35f 72
+  s_80fbae51ce0bcd::t_897ed4c558b638 82
+  s_80fbae51ce0bcd::t_855e68863f64e6 99
+  s_80fbae51ce0bcd::t_88e1142a478e32 111
+  s_80fbae51ce0bcd::t_146cf7ae2f3deb 133
+apps/docs/sidebars.ts
+  s_80fbae51ce0bcd::t_7cda116bc0cb3b 28-29
+foresight/server.py
+  s_80fbae51ce0bcd::t_6c9dcefc085e4c 6744-6779
+  s_80fbae51ce0bcd::t_19af8ff55a60f3 919,922-923
+  s_80fbae51ce0bcd::t_209668f53f2b7d 925-927
+  s_80fbae51ce0bcd::t_6ccca3fe6a7a48 534-536
+  s_80fbae51ce0bcd::t_81a86ea873b334 4207-4214,4228
+  s_80fbae51ce0bcd::t_1a6de4cd98f8b9 4280
+  s_80fbae51ce0bcd::t_8f2dcff1f0e6f7 6793
+  s_80fbae51ce0bcd::t_e15b09b1d65f01 6878
+  s_80fbae51ce0bcd::t_3cf1c77768319b 530-532
+  s_80fbae51ce0bcd::t_ffa79aa9c1c949 6847
+  s_80fbae51ce0bcd::t_60d16c0d825f6e 4198-4202,4205-4206,4227,4229,4236-4237
+  s_80fbae51ce0bcd::t_ec3eab71e505d5 4969-4975
+  s_80fbae51ce0bcd::t_d52d018aa085b9 4203-4204
+  s_80fbae51ce0bcd::t_6846cc64da914c 4238
+foresight/reflect.py
+  s_80fbae51ce0bcd::t_4fbc215741f286 353-355,376-377,385,404-405
+  s_80fbae51ce0bcd::t_d113dc9306e323 351-352,356,366,372,378,384,394,420
+  s_80fbae51ce0bcd::t_cc24173c3fa0f5 489,518-521,564-575,581,585,587-607,614-668,670-778,780-809
+  s_80fbae51ce0bcd::t_25951129f08ed9 779
+  s_80fbae51ce0bcd::t_5d08445be06962 304-305
+  s_80fbae51ce0bcd::t_862b9906d27cbf 608-613
+  s_80fbae51ce0bcd::t_4e7b25da11fd85 669
+  s_80fbae51ce0bcd::t_ee88cce6465584 486-488
+  s_80fbae51ce0bcd::t_c599a869d8e823 490-492
+  s_80fbae51ce0bcd::t_2a03a674214c1e 516-517
+  s_80fbae51ce0bcd::t_700bbe3ed3edca 522-524
+  s_80fbae51ce0bcd::t_0c285edd6294a5 576-580
+  s_80fbae51ce0bcd::t_6337e85a3bb561 582-584
+  s_80fbae51ce0bcd::t_64445d865c0c76 586
+  s_b33e731578a75c::t_a7596c3f608a40 35,483,485,493-494,497-502,506-511
+foresight/reflection_engine.py
+  s_80fbae51ce0bcd::t_58315ba03d819c 27
+  s_80fbae51ce0bcd::t_4bc2c15f2de842 763-777
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "15d154398f432356bf31435e1eb2362e2d0e840c",
+  "prompts": {},
+  "sessions": {
+    "s_80fbae51ce0bcd": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "topaz-double",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    },
+    "s_b33e731578a75c": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "58a239c0-ca5a-47e7-a722-91fc0d631ca4",
+        "model": "custom:9Router-nvidia-step-5-preview"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
