@@ -1,0 +1,28 @@
+apps/docs/docs/guides/markdown-mirror.md
+  h_07d84030f79d30 85
+apps/docs/docs/guides/standing-questions.md
+  h_07d84030f79d30 20
+foresight/backend/schema_ddl.py
+  h_07d84030f79d30 845
+foresight/markdown_mirror.py
+  h_07d84030f79d30 494,500
+foresight/reflect.py
+  h_07d84030f79d30 360,650,659,773
+packages/foresight-core/pnpm-lock.yaml
+  h_07d84030f79d30 177,577-578,1448,1492
+packages/foresight-core/pnpm-workspace.yaml
+  h_07d84030f79d30 4-5
+tests/test_standing_questions.py
+  h_07d84030f79d30 108,234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4c1efb161a5ef100166932a188ba22c3f4aeae37",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
