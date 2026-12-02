@@ -788,6 +788,71 @@ def _handle_stop(hook_input: dict[str, Any]) -> None:
         _mark_nudge_emitted(session_id, fact_lines)
 
 
+def _get(url, timeout):
+    """GET ``url``; return ``(status, parsed_json_or_None)``. Raises on transport errors."""
+    parts = urllib.parse.urlsplit(url)
+    target = parts.path or "/"
+    if parts.query:
+        target = f"{target}?{parts.query}"
+    connection_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(parts.hostname or "", parts.port, timeout=timeout)
+    try:
+        connection.request("GET", target, headers=_headers())
+        response = connection.getresponse()
+        status, reason = response.status, response.reason
+        raw = response.read()
+        if status >= http.HTTPStatus.BAD_REQUEST:
+            raise RuntimeError(f"HTTP {status}: {reason}")
+        try:
+            return status, json.loads(raw.decode("utf-8"))
+        except Exception:
+            return status, None
+    finally:
+        connection.close()
+
+
+def _handle_status(doctor: bool = False) -> None:
+    """Manual ``status``/``doctor`` surface: server health + local config, fail-safe.
+
+    Emits one ``[FORESIGHT]`` line per fact so the output doubles as the visible
+    benefit/status marker from the plugin benefit standard (FOR-70). Always
+    exits 0 — diagnostics must never break the host session.
+    """
+    lane = USER_LANE or "default"
+    if doctor:
+        sys.stdout.write(f"[FORESIGHT] plugin: claude hook v1 (mode={MODE}, lane={lane})\n")
+        sys.stdout.write(f"[FORESIGHT] server: {FORESIGHT_URL}\n")
+        sys.stdout.write(f"[FORESIGHT] credentials: {CREDS_PATH} "
+                         f"({'present' if os.path.exists(CREDS_PATH) else 'missing'})\n")
+        sys.stdout.write(f"[FORESIGHT] api_key: {'set' if API_KEY else 'unset'} "
+                         f"identity: {'set' if _IDENTITY else 'unset'}\n")
+        sys.stdout.write(f"[FORESIGHT] gated_recall: {'on' if GATED_RECALL_ENABLED else 'off'} "
+                         f"(threshold={GATED_RECALL_THRESHOLD})\n")
+        try:
+            cache_size = os.path.getsize(CACHE_PATH) if os.path.exists(CACHE_PATH) else 0
+        except OSError:
+            cache_size = 0
+        sys.stdout.write(f"[FORESIGHT] local cache: {CACHE_PATH} ({cache_size} bytes)\n")
+
+    health_url = _rest_url("/health")
+    try:
+        status, data = _get(health_url, timeout=5.0)
+    except Exception as exc:
+        sys.stdout.write(f"[FORESIGHT] status: unreachable ({type(exc).__name__}: {exc})\n")
+        return
+    if not isinstance(data, dict):
+        sys.stdout.write(f"[FORESIGHT] status: reachable (HTTP {status}, non-JSON body)\n")
+        return
+    server_status = data.get("status", "unknown")
+    extras = []
+    if data.get("uptime_seconds") is not None:
+        extras.append(f"uptime={int(float(data['uptime_seconds']))}s")
+    if data.get("memory_count") is not None:
+        extras.append(f"memories={data['memory_count']}")
+    suffix = f" ({', '.join(extras)})" if extras else ""
+    sys.stdout.write(f"[FORESIGHT] status: {server_status}{suffix}\n")
+
+
 def _resolve_action(argv: list[str] | None) -> str:
     """Determine the action string from argv."""
     args = sys.argv if argv is None else argv
@@ -817,6 +882,8 @@ def _dispatch_hook(action: str, hook_input: dict[str, Any]) -> None:
     event_name = str(hook_input.get("hook_event_name") or action).lower()
     if action == "capture":
         _handle_capture(hook_input)
+    elif action in ("status", "doctor"):
+        _handle_status(doctor=(action == "doctor"))
     elif "prompt" in event_name or (action == "prompt" and not hook_input.get("hook_event_name")):
         _handle_prompt(hook_input)
     elif "precompact" in event_name or action == "precompact":
