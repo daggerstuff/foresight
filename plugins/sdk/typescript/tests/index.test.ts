@@ -598,7 +598,7 @@ describe('credential and transport edge cases', () => {
     const body = JSON.parse(String(init.body)) as {
       params?: { _meta?: Record<string, unknown> }
     }
-    expect(body.params?._meta?.api_key).toBe('sk-test')
+    expect(body.params?.['_meta']?.api_key).toBe('sk-test')
   })
 
   it('postTelemetry cannot have its surface rewritten by the payload', async () => {
