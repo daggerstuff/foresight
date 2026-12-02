@@ -1,0 +1,43 @@
+plugins/codex/README.md
+  s_afc8e2430dd26d::t_8140dbaad8e939 1-103
+tests/test_plugin_conformance.py
+  s_afc8e2430dd26d::t_b40eba42168190 60
+plugins/codex/skills/foresight/SKILL.md
+  s_afc8e2430dd26d::t_84d836002e3668 1-34
+plugins/codex/hooks/foresight_hook.py
+  s_afc8e2430dd26d::t_46230bfc559e91 620-628,633
+  s_afc8e2430dd26d::t_78197c23a021ba 631-632,634
+  s_afc8e2430dd26d::t_083cd063b3d3d4 90
+  s_afc8e2430dd26d::t_3c7c622aae072b 1-89,91-455,459-481,483-619,629-630,635-700
+  s_afc8e2430dd26d::t_9d8b924582b8e3 456-458
+  s_afc8e2430dd26d::t_7479cacad4e30f 482
+plugins/codex/foresight.plugin.json
+  s_afc8e2430dd26d::t_8085faa9e0f156 1-91
+plugins/codex/install_support.py
+  s_afc8e2430dd26d::t_81a86ff74d82f4 1-273
+plugins/codex/install.sh
+  s_afc8e2430dd26d::t_35debde493d14a 172
+  s_afc8e2430dd26d::t_ea96a8aa709bd3 193
+  s_afc8e2430dd26d::t_88e41d804425ca 1-171,173-190,192,194-213
+  s_afc8e2430dd26d::t_1db64ea03120af 191
+plugins/codex/rules/foresight.md
+  s_afc8e2430dd26d::t_d93c1e0f24fc1c 1-14
+plugins/codex/hooks/codex-hooks.json
+  s_afc8e2430dd26d::t_4d02caf08d6cda 1-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "73521e34fc901386f000fcb4f228e655b1cf27b5",
+  "prompts": {},
+  "sessions": {
+    "s_afc8e2430dd26d": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pentagonal-wind",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
