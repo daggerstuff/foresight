@@ -1,0 +1,21 @@
+plugins/mastracode/pnpm-lock.yaml
+  s_a501fa1cdfdd22::t_6d395ccc20b641 1-5234
+plugins/sdk/typescript/pnpm-lock.yaml
+  s_a501fa1cdfdd22::t_3fb43f4084c2ba 1-748
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5362013a157622f82850ba44c7e79c7efbaea22a",
+  "prompts": {},
+  "sessions": {
+    "s_a501fa1cdfdd22": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "thoracic-coneflower",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
