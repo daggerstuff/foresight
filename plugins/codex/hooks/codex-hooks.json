@@ -1,0 +1,76 @@
+{
+  "SessionStart": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ sessionstart",
+          "timeout": 15,
+          "statusMessage": "Loading Foresight continuity context",
+          "additionalContextLimit": 8000
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ prompt",
+          "timeout": 15,
+          "statusMessage": "Recalling Foresight context",
+          "additionalContextLimit": 8000
+        }
+      ]
+    }
+  ],
+  "PreCompact": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ precompact",
+          "timeout": 20,
+          "statusMessage": "Capturing Foresight pre-compaction state"
+        }
+      ]
+    }
+  ],
+  "PostCompact": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ postcompact",
+          "timeout": 20,
+          "statusMessage": "Capturing Foresight post-compaction state"
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ stop",
+          "timeout": 15,
+          "statusMessage": "Capturing Foresight session state"
+        }
+      ]
+    }
+  ],
+  "SessionEnd": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "@@HOOK_CMD@@ sessionend",
+          "timeout": 3,
+          "statusMessage": "Capturing Foresight session end"
+        }
+      ]
+    }
+  ]
+}
