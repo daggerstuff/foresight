@@ -4,7 +4,15 @@ allowBuilds:
 overrides:
   # body-parser: CVE-2026-111181 (DoS via unhandled decompression), fixed in 1.20.9
   body-parser: 1.20.9
-  http-proxy-middleware: 2.0.10
+  # http-proxy-middleware: CVE-2026-140102 (unauthenticated remote gateway crash), fixed in 2.0.12
+  http-proxy-middleware: 2.0.12
+  # websocket-driver: CVE-2026-140004 / CVE-2026-140001 / CVE-2026-140002 / CVE-2026-140003 / CVE-2026-140005, fixed in 0.8.1
+  websocket-driver: 0.8.1
+  # ws: CVE-2026-140009 (DoS via unbounded automatic pong), fixed in 7.5.14 / 8.23.0
+  'ws@7': 7.5.14
+  'ws@8': 8.23.0
+  # cross-spawn: ReDoS, fixed in 7.1.2
+  cross-spawn: 7.1.2
   # joi: CVE-2026-118772 (DoS via inefficient regular expression), fixed in 17.13.9
   joi: 17.13.9
   # qs: CVE-2026-82417 + CVE-2026-82562 (DoS), fixed in 6.16.0
