@@ -1,0 +1,29 @@
+{
+  "foresight-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "@@HOOK_CMD@@ sessionstart",
+        "timeout": 15
+      }
+    ]
+  },
+  "foresight-recall": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "@@HOOK_CMD@@ preinvocation",
+        "timeout": 15
+      }
+    ]
+  },
+  "foresight-capture": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "@@HOOK_CMD@@ stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

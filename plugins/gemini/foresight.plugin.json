@@ -1,0 +1,100 @@
+{
+  "specVersion": 1,
+  "id": "gemini",
+  "name": "Foresight for Gemini CLI & Antigravity",
+  "version": "1.0.0",
+  "description": "Persistent memory for Gemini CLI and Antigravity (App/IDE/CLI) via the Foresight MCP server — session-start and per-turn context injection, transcript capture, and cross-session recall.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["gemini-cli", "antigravity"],
+  "surfaces": ["mcp", "hooks", "rules", "skills"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http", "stdio"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "capture.in-flight",
+      "memory.search",
+      "memory.store",
+      "status.health",
+      "telemetry.gating"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "hook",
+      "path": "hooks/foresight_hook.py",
+      "surface": "hooks",
+      "description": "Dual-dialect hook: Gemini CLI settings.json hooks and Antigravity hooks.json events"
+    },
+    {
+      "type": "hook",
+      "path": "hooks/gemini-cli-hooks.json",
+      "surface": "hooks",
+      "targets": ["gemini-cli"],
+      "description": "SessionStart/BeforeAgent/SessionEnd/PreCompress fragment merged into ~/.gemini/settings.json"
+    },
+    {
+      "type": "hook",
+      "path": "hooks/antigravity-hooks.json",
+      "surface": "hooks",
+      "targets": ["antigravity"],
+      "description": "SessionStart/PreInvocation/Stop named groups merged into ~/.gemini/config/hooks.json"
+    },
+    {
+      "type": "source",
+      "path": "hooks/foresight_plugin_sdk.py",
+      "surface": "hooks",
+      "source": "plugins/sdk/python/foresight_plugin_sdk.py",
+      "description": "Shared Python SDK that install.sh copies next to the hook"
+    },
+    {
+      "type": "rule",
+      "path": "rules/foresight.md",
+      "surface": "rules",
+      "targets": ["antigravity"],
+      "description": "Modular global rule installed to ~/.gemini/config/rules/foresight.md"
+    },
+    {
+      "type": "skill",
+      "path": "skills/foresight/SKILL.md",
+      "surface": "skills",
+      "targets": ["antigravity"],
+      "description": "Foresight skill installed to ~/.gemini/config/skills/foresight/SKILL.md"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for Gemini CLI and Antigravity"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "Install, lanes, markers, and uninstall docs"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_API_KEY", "FORESIGHT_IDENTITY", "FORESIGHT_MCP_URL"]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Reverses install.sh: removes the hook, MCP server entries, hook registrations, the GEMINI.md block, and the rule/skill files. Leaves ~/.config/foresight/credentials.env in place since it may be shared with other Foresight plugins."
+  },
+  "keywords": ["memory", "mcp", "context", "persistence", "gemini", "antigravity"]
+}

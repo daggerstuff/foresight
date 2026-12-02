@@ -57,7 +57,7 @@ class TestRunConformance:
     def test_all_manifest_plugins_reported(self):
         reports = conformance.run_conformance(PLUGINS_DIR)
         ids = {r.plugin_id for r in reports}
-        assert ids == {"claude", "hermes", "mastracode"}
+        assert ids == {"claude", "gemini", "hermes", "mastracode"}
 
     def test_no_failures_on_repo_plugins(self):
         reports = conformance.run_conformance(PLUGINS_DIR)

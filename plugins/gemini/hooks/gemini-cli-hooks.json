@@ -1,0 +1,54 @@
+{
+  "SessionStart": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "name": "foresight",
+          "command": "@@HOOK_CMD@@ sessionstart",
+          "timeout": 15000
+        }
+      ]
+    }
+  ],
+  "BeforeAgent": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "name": "foresight",
+          "command": "@@HOOK_CMD@@ beforeagent",
+          "timeout": 15000
+        }
+      ]
+    }
+  ],
+  "SessionEnd": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "name": "foresight",
+          "command": "@@HOOK_CMD@@ sessionend",
+          "timeout": 10000
+        }
+      ]
+    }
+  ],
+  "PreCompress": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "name": "foresight",
+          "command": "@@HOOK_CMD@@ precompress",
+          "timeout": 10000
+        }
+      ]
+    }
+  ]
+}
