@@ -5178,17 +5178,18 @@ def capture_in_flight_memory(
         payload = {"error": res}
     status = payload.get("status")
 
-    if status == "stored":
+    if status in ("stored", "duplicate"):
+        block_label = None
         if category == "preference":
-            with contextlib.suppress(Exception):
-                agent = get_context_block_agent(uid, tenant_id)
-                agent.state.append_to_block("user_preferences", content.strip())
-                agent._persist_block("user_preferences")
+            block_label = "user_preferences"
         elif category in ("pending", "pending_item"):
+            block_label = "pending_items"
+        if block_label is not None:
             with contextlib.suppress(Exception):
                 agent = get_context_block_agent(uid, tenant_id)
-                agent.state.append_to_block("pending_items", content.strip())
-                agent._persist_block("pending_items")
+                if agent.state.append_to_block(block_label, content.strip()):
+                    agent._persist_block(block_label)
+    if status == "stored":
         return json.dumps(
             {
                 "ok": True,

@@ -20,7 +20,11 @@ import foresight.server as server_module
 import foresight.subconscious as subconscious_module
 from foresight.block_registry import MemoryBlockSchema
 from foresight.connection_pool import reset_pool
-from foresight.context_blocks import register_context_block_schema
+from foresight.context_blocks import (
+    clear_context_block,
+    get_context_block,
+    register_context_block_schema,
+)
 from foresight.document_layer import content_hash
 from foresight.entity_extractor import reset_entity_extractor
 from foresight.graph_store import GraphStore, reset_graph_store
@@ -79,7 +83,12 @@ from foresight.server import (
     store_memory,
 )
 from foresight.subconscious import ContextBlockAgent
-from foresight.tenant_context import reset_tenant_context, set_current_account_id, set_current_user_id
+from foresight.tenant_context import (
+    get_current_account_id,
+    reset_tenant_context,
+    set_current_account_id,
+    set_current_user_id,
+)
 from foresight_cli.cli import _decode_tool_result
 
 # _score_memory_relevance sums normalized overlap, importance and decay; a
@@ -2611,3 +2620,24 @@ def test_capture_in_flight_memory_duplicate_reports_duplicate_status():
     assert second["ok"] is True
     assert second["status"] == "duplicate"
     assert "memory_id" not in second
+
+
+def test_capture_in_flight_memory_duplicate_restores_evicted_block_entry():
+    """FOR-95: a duplicate capture must re-add the item to the context block
+    when the block lost it (evicted or cleared), not silently skip the block."""
+    user = "_test_user_dup_block"
+    content = "for95 duplicate block payload " + ("refill words " * 40)
+    first = json.loads(
+        capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, category="preference", user_id=user))
+    )
+    assert first["status"] == "stored"
+    assert content.strip() in (get_context_block("user_preferences", user, get_current_account_id()) or "")
+
+    clear_context_block("user_preferences", user, get_current_account_id())
+    assert content.strip() not in (get_context_block("user_preferences", user, get_current_account_id()) or "")
+
+    second = json.loads(
+        capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, category="preference", user_id=user))
+    )
+    assert second["status"] == "duplicate"
+    assert content.strip() in (get_context_block("user_preferences", user, get_current_account_id()) or "")
