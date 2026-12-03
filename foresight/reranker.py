@@ -122,6 +122,40 @@ def rerank_active() -> bool:
     return rerank_enabled() and get_reranker() is not None
 
 
+def rerank_scores(query: str, documents: list[str]) -> list[float] | None:
+    """Score ``documents`` against ``query`` with the active reranker.
+
+    Returns ``None`` when the stage is disabled, unavailable, or scoring
+    fails — callers treat ``None`` as "no gate" and keep everything, so a
+    missing reranker never silently drops content. Never raises.
+    """
+    reranker = get_reranker()
+    if reranker is None or not documents:
+        return None
+    try:
+        return reranker.rerank(query, documents)
+    except Exception as exc:
+        logger.warning("rerank gate scoring failed: %s — gate skipped", exc)
+        return None
+
+
+def gate_min_score() -> float:
+    """Minimum cross-encoder score for a gated candidate to survive.
+
+    ``FORESIGHT_RERANK_GATE_MIN_SCORE`` (default ``0.0``) is shared by the
+    consolidation gates in ``observations`` and ``reflection_engine``. A
+    non-numeric value falls back to the default.
+    """
+    raw = os.environ.get("FORESIGHT_RERANK_GATE_MIN_SCORE", "").strip()
+    if not raw:
+        return 0.0
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("invalid FORESIGHT_RERANK_GATE_MIN_SCORE=%r — using 0.0", raw)
+        return 0.0
+
+
 def score_to_multiplier(score: float) -> float:
     """Map a raw relevance score to a bounded post-fusion multiplier in (0.5, 1.5)."""
     return MULTIPLIER_FLOOR + _sigmoid(score)

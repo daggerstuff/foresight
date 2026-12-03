@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from foresight import observations as observations_module
+from foresight.observations import curate_observations as obs_curate
 from foresight.observations import list_observations
 from foresight.reflect import UserScope
 from foresight.server import (
@@ -592,3 +593,97 @@ def test_a_replacement_that_loses_the_update_race_defers_to_the_newer_row(monkey
     assert deferred["observation_text"] == "Run the migration smoke check."
     assert deferred["supporting_episode_ids"] == ["ep-a"]
     assert deferred["version"] == seeded["version"] + 1
+
+
+def test_novelty_top_n_limits_selected_memories():
+    """FOR-42: surprise-first selection keeps only the top-N scanned rows."""
+    stamp = datetime.now(UTC).isoformat()
+    for i in range(3):
+        _store(f"novelty lane signal {i} keeps recurring ({stamp})", category="novelcat")
+
+    scope = UserScope(USER_ID, TENANT)
+    result = obs_curate(scope, category="novelcat", novelty_top_n=1)
+    assert result["memories_scanned"] == 3
+    assert result["memories_selected"] == 1
+    assert result["novelty"]["enabled"] is True
+    assert result["novelty"]["top_n"] == 1
+
+
+def test_novelty_top_n_env_fallback(monkeypatch):
+    """FORESIGHT_CURATION_NOVELTY_TOP_N applies when no arg is passed."""
+    stamp = datetime.now(UTC).isoformat()
+    for i in range(3):
+        _store(f"env novelty signal {i} recurring ({stamp})", category="envnovel")
+
+    monkeypatch.setenv(observations_module.NOVELTY_TOP_N_ENV, "2")
+    result = obs_curate(UserScope(USER_ID, TENANT), category="envnovel")
+    assert result["memories_selected"] == 2
+    assert result["novelty"]["enabled"] is True
+
+
+def test_rerank_gate_filters_low_scoring_candidates(monkeypatch):
+    """FOR-43: candidates below the gate score are dropped pre-upsert."""
+    rows = [{"id": "m1", "content": "supporting evidence"}]
+    candidate = {
+        "pattern_key": "k",
+        "observation_text": "recurring pattern",
+        "supporting_memory_ids": ["m1"],
+    }
+
+    monkeypatch.setattr(obs_mod, "gate_min_score", lambda: 0.5)
+    monkeypatch.setattr(obs_mod, "rerank_scores", lambda q, d: [0.2])
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == []
+    assert stats["gated"] == 1
+    assert stats["active"] is True
+
+    monkeypatch.setattr(obs_mod, "rerank_scores", lambda q, d: [0.9])
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == [candidate]
+    assert stats["gated"] == 0
+
+    # Inactive reranker (scores None) keeps everything.
+    monkeypatch.setattr(obs_mod, "rerank_scores", lambda q, d: None)
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == [candidate]
+    assert stats["active"] is False
+
+
+def test_record_curation_aggregates_by_selection(tmp_path):
+    """FOR-45: telemetry keeps per-selection cost/yield aggregates."""
+    from foresight.telemetry import TelemetryStore
+
+    store = TelemetryStore(file_path=tmp_path / "telemetry.json")
+    store.record_curation(
+        selection="novelty",
+        metrics={
+            "memories_scanned": 10,
+            "candidates": 3,
+            "observations_created": 2,
+            "latency_ms": 100.0,
+        },
+    )
+    store.record_curation(
+        selection="recency",
+        metrics={
+            "memories_scanned": 50,
+            "candidates": 5,
+            "observations_refined": 1,
+            "llm_calls": 2,
+            "latency_ms": 200.0,
+        },
+    )
+    store.record_curation(selection="bogus", metrics={})
+
+    summary = store.get_summary()["curation"]
+    assert summary["total_runs"] == 3
+    novelty = summary["by_selection"]["novelty"]
+    assert novelty["runs"] == 1
+    assert novelty["memories_scanned"] == 10
+    assert novelty["observations_per_run"] == 2.0
+    assert novelty["avg_latency_ms"] == 100.0
+    recency = summary["by_selection"]["recency"]
+    assert recency["runs"] == 2
+    assert recency["llm_calls"] == 2
+    assert recency["memories_scanned"] == 50
+    assert len(summary["recent"]) == 3

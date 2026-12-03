@@ -25,6 +25,7 @@ from typing import Any
 from .config import DB_PATH, DB_URL
 from .connection_pool import get_pool
 from .reflect import refresh_pinned_mental_models
+from .reranker import gate_min_score, rerank_scores
 
 logger = logging.getLogger("foresight_reflection_engine")
 
@@ -402,7 +403,26 @@ class ReflectionEngine:
                 )
             )
 
-        return insights
+        return self._apply_rerank_gate(insights, rows)
+
+    def _apply_rerank_gate(
+        self, insights: list[ReflectionInsight], rows: list
+    ) -> list[ReflectionInsight]:
+        """Cheap pre-synthesis gate (FOR-43): drop insights the reranker
+        scores below ``FORESIGHT_RERANK_GATE_MIN_SCORE``.
+
+        Each insight's summary is scored against the contents of its
+        ``evidence_ids``; a strict no-op when the reranker stage is off.
+        """
+        contents = {_memory_id(row): _memory_content(row) for row in rows}
+        threshold = gate_min_score()
+        kept: list[ReflectionInsight] = []
+        for insight in insights:
+            docs = [contents[eid] for eid in insight.evidence_ids if contents.get(eid)][:8]
+            scores = rerank_scores(insight.summary, docs) if docs else None
+            if scores is None or max(scores) >= threshold:
+                kept.append(insight)
+        return kept
 
     def _analyze_cross_category_patterns(self, rows: list) -> list[ReflectionInsight]:
         """

@@ -25,7 +25,7 @@ import uuid
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol, cast
 
@@ -521,6 +521,13 @@ class CurationRunAction(BaseModel):
     )
     session_id: str | None = Field(default=None, description="Optional session ID for transcript bundles")
     project_path: str | None = Field(default=None, description="Optional project path for transcript bundles")
+    novelty_top_n: int | None = Field(
+        default=None,
+        description=(
+            "Observation curation: keep only the top-N most novel memories "
+            "(embedding distance to nearest observation) instead of most recent"
+        ),
+    )
     limit: int = Field(default=20, description="Maximum number of runs to return for list")
 
 
@@ -811,6 +818,13 @@ class ManageCurationRunsParams(BaseModel):
     )
     session_id: str | None = Field(default=None, description="Optional session ID for transcript bundles")
     project_path: str | None = Field(default=None, description="Optional project path for transcript bundles")
+    novelty_top_n: int | None = Field(
+        default=None,
+        description=(
+            "Observation curation: keep only the top-N most novel memories "
+            "(embedding distance to nearest observation) instead of most recent"
+        ),
+    )
 
 
 class InjectContextParams(BaseModel):
@@ -4320,6 +4334,10 @@ def curate_observations(
         agent_id: Optional agent namespace lane for the memory scan and observation store.
         project: Optional project namespace lane (same semantics).
 
+    Surprise-first selection is configured via
+    ``FORESIGHT_CURATION_NOVELTY_TOP_N``; curation runs accept a per-run
+    ``novelty_top_n`` through ``manage_curation_runs``.
+
     Returns:
         JSON: ``{"memories_scanned", "candidates", "observations_created",
         "observations_refined", "observations", "latency_ms"}``
@@ -5885,6 +5903,158 @@ def _handle_curation_failure(ctx: _CurationContext, exc: Exception, queue: Opera
     _publish_curation_status(ctx.run_id, "failed", actor=ctx.uid, error=error)
 
 
+def _run_observation_curation(ctx: _CurationContext, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Distill observations for the run scope; ``None`` when tool access is off."""
+    if payload["tool_access"] == "disabled":
+        return None
+    try:
+        return _curate(
+            UserScope(user_id=ctx.uid, tenant_id=ctx.tenant_id),
+            novelty_top_n=payload.get("novelty_top_n"),
+        )
+    except Exception:
+        logger.debug("observation curation failed during run %s (non-fatal)", ctx.run_id, exc_info=True)
+        return None
+
+
+@dataclass
+class _CurationOutput:
+    """Everything a finished curation run needs for its summary."""
+
+    source_rows: list[RowLike]
+    created_ids: list[str]
+    block_snapshot: list[dict[str, Any]]
+    synthesis: dict[str, Any] | None
+    reflection: dict[str, Any] | None
+    clustering_summary: dict[str, Any] | None
+    skill_curation: dict[str, Any]
+    promotion_summary: dict[str, Any]
+
+
+def _crystallize_skills_for_run(ctx: _CurationContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Stage SKILL.md artifacts from the run's bank; empty when access is off."""
+    empty = {"skill_candidates": [], "staged_skills": [], "retired_skills": []}
+    if payload["tool_access"] == "disabled":
+        return empty
+    try:
+        skill_scope = UserScope(user_id=ctx.uid, tenant_id=ctx.tenant_id)
+        skill_bank = payload["source_bank_id"] if payload["output_mode"] == "in_place" else payload["output_bank_id"]
+        crystallized = _crystallize_skills(skill_scope, bank_id=skill_bank)
+        return {
+            "skill_candidates": crystallized["candidates"],
+            "staged_skills": crystallized["skills"],
+            "retired_skills": crystallized["retired_skills"],
+        }
+    except Exception:
+        logger.debug("skill crystallization failed during curation run (non-fatal)", exc_info=True)
+        return empty
+
+
+def _produce_curation_output(ctx: _CurationContext, cancel_event: threading.Event) -> _CurationOutput:
+    """Load sources, synthesize, stage outputs, promote, cluster, crystallize."""
+    payload = ctx.payload
+    _raise_if_run_canceled(ctx.uid, ctx.tenant_id, ctx.run_id)
+    source_rows = _load_source_bank_rows(ctx.uid, ctx.tenant_id, payload["source_bank_id"])
+    block_snapshot = _context_block_snapshot(ctx.uid, ctx.tenant_id)
+    synthesis = None if payload["tool_access"] == "disabled" else _build_synthesis_snapshot(source_rows, ctx.uid)
+    reflection = (
+        None
+        if payload["tool_access"] == "disabled"
+        else _build_reflection_snapshot(source_rows, ctx.uid, ctx.tenant_id)
+    )
+    entries = _make_curated_entries(
+        _curation_run_dict(ctx.run_id, payload),
+        source_rows,
+        block_snapshot,
+        synthesis,
+        reflection,
+    )
+    _delete_existing_curation_outputs(ctx.uid, ctx.tenant_id, payload["output_bank_id"], ctx.run_id)
+    created_ids = _insert_curation_entries(
+        ctx.uid,
+        ctx.tenant_id,
+        payload["output_bank_id"],
+        entries,
+        cancel_event=cancel_event,
+    )
+    _raise_if_run_canceled(ctx.uid, ctx.tenant_id, ctx.run_id)
+
+    promotion_summary = _promote_in_place(ctx, source_rows, created_ids, cancel_event)
+    clustering_summary = _run_post_curation_clustering(ctx)
+    skill_curation = _crystallize_skills_for_run(ctx, payload)
+    return _CurationOutput(
+        source_rows=source_rows,
+        created_ids=created_ids,
+        block_snapshot=block_snapshot,
+        synthesis=synthesis,
+        reflection=reflection,
+        clustering_summary=clustering_summary,
+        skill_curation=skill_curation,
+        promotion_summary=promotion_summary,
+    )
+
+
+def _curation_metrics(observation_result: dict[str, Any] | None, run_t0: float) -> dict[str, Any]:
+    """FOR-45 cost/yield metrics for the run summary."""
+    obs_metrics = observation_result or {}
+    obs_novelty = obs_metrics.get("novelty") or {}
+    obs_rerank = obs_metrics.get("rerank") or {}
+    return {
+        "memories_scanned": obs_metrics.get("memories_scanned"),
+        "memories_selected": obs_metrics.get("memories_selected"),
+        "observation_candidates": obs_metrics.get("candidates"),
+        "observations_created": obs_metrics.get("observations_created"),
+        "observations_refined": obs_metrics.get("observations_refined"),
+        "rerank_gated": obs_rerank.get("gated"),
+        "selection": "novelty" if obs_novelty.get("enabled") else "recency",
+        # llm_calls stays 0 while every consolidation stage is deterministic;
+        # paid stages increment it.
+        "llm_calls": 0,
+        "duration_ms": round((time.perf_counter() - run_t0) * 1000, 2),
+    }
+
+
+def _complete_curation_run(
+    ctx: _CurationContext,
+    queue: OperationQueue,
+    output: _CurationOutput,
+    observation_result: dict[str, Any] | None,
+    run_t0: float,
+) -> None:
+    """Persist the run summary, drain the queue entry, publish completion."""
+    payload = ctx.payload
+    summary = {
+        "source_memory_count": len(output.source_rows),
+        "output_memory_count": len(output.created_ids),
+        "output_memory_ids": output.created_ids,
+        "context_blocks_considered": [block["label"] for block in output.block_snapshot],
+        "synthesis": output.synthesis,
+        "reflection": output.reflection,
+        "transcript_processed": bool(payload.get("transcript_bundle")),
+        "clustering": output.clustering_summary,
+        "observations": observation_result,
+        "metrics": _curation_metrics(observation_result, run_t0),
+        **output.skill_curation,
+    }
+    summary.update(output.promotion_summary)
+    _raise_if_run_canceled(ctx.uid, ctx.tenant_id, ctx.run_id)
+    completed_at = datetime.now(UTC).isoformat()
+    _update_curation_run(
+        ctx.run_id,
+        ctx.tenant_id,
+        CurationRunUpdate(status="completed", summary=summary, ended_at=completed_at, error={}),
+    )
+    queue.remove(ctx.run_id, tenant_id=ctx.tenant_id)
+    _publish_curation_status(
+        ctx.run_id,
+        "completed",
+        actor=ctx.uid,
+        output_bank_id=payload["output_bank_id"],
+        source_bank_id=payload["source_bank_id"],
+        output_mode=payload["output_mode"],
+    )
+
+
 def _execute_curation_run(run_id: str, payload: dict[str, Any]) -> None:
     """Execute a queued curation run."""
     ctx = _CurationContext(
@@ -5897,6 +6067,7 @@ def _execute_curation_run(run_id: str, payload: dict[str, Any]) -> None:
     set_current_tenant_id(ctx.tenant_id)
     queue = OperationQueue(DB_PATH)
     now = datetime.now(UTC).isoformat()
+    run_t0 = time.perf_counter()
     if not _claim_curation_run(run_id, ctx.tenant_id, now):
         return
     _publish_curation_status(run_id, "running", actor=ctx.uid, source_bank_id=payload["source_bank_id"])
@@ -5905,82 +6076,14 @@ def _execute_curation_run(run_id: str, payload: dict[str, Any]) -> None:
         _raise_if_run_canceled(ctx.uid, ctx.tenant_id, run_id)
         _process_transcript_bundle(ctx)
 
-        _raise_if_run_canceled(ctx.uid, ctx.tenant_id, run_id)
-        source_rows = _load_source_bank_rows(ctx.uid, ctx.tenant_id, payload["source_bank_id"])
-        block_snapshot = _context_block_snapshot(ctx.uid, ctx.tenant_id)
-        synthesis = None if payload["tool_access"] == "disabled" else _build_synthesis_snapshot(source_rows, ctx.uid)
-        reflection = (
-            None
-            if payload["tool_access"] == "disabled"
-            else _build_reflection_snapshot(source_rows, ctx.uid, ctx.tenant_id)
-        )
-        entries = _make_curated_entries(
-            _curation_run_dict(run_id, payload),
-            source_rows,
-            block_snapshot,
-            synthesis,
-            reflection,
-        )
-        _delete_existing_curation_outputs(ctx.uid, ctx.tenant_id, payload["output_bank_id"], run_id)
-        created_ids = _insert_curation_entries(
-            ctx.uid,
-            ctx.tenant_id,
-            payload["output_bank_id"],
-            entries,
-            cancel_event=cancel_event,
-        )
-        _raise_if_run_canceled(ctx.uid, ctx.tenant_id, run_id)
+        # FOR-41/42/43/44: consolidation runs also distill evidence-linked
+        # observations with surprise-first selection and the reranker gate.
+        # Idempotent (pattern_key upserts) and non-fatal.
+        observation_result = _run_observation_curation(ctx, payload)
 
-        promotion_summary = _promote_in_place(ctx, source_rows, created_ids, cancel_event)
-        clustering_summary = _run_post_curation_clustering(ctx)
-        skill_curation: dict[str, Any] = {
-            "skill_candidates": [],
-            "staged_skills": [],
-            "retired_skills": [],
-        }
-        if payload["tool_access"] != "disabled":
-            try:
-                skill_scope = UserScope(user_id=ctx.uid, tenant_id=ctx.tenant_id)
-                skill_bank = (
-                    payload["source_bank_id"] if payload["output_mode"] == "in_place" else payload["output_bank_id"]
-                )
-                crystallized = _crystallize_skills(skill_scope, bank_id=skill_bank)
-                skill_curation = {
-                    "skill_candidates": crystallized["candidates"],
-                    "staged_skills": crystallized["skills"],
-                    "retired_skills": crystallized["retired_skills"],
-                }
-            except Exception:
-                logger.debug("skill crystallization failed during curation run (non-fatal)", exc_info=True)
-
-        summary = {
-            "source_memory_count": len(source_rows),
-            "output_memory_count": len(created_ids),
-            "output_memory_ids": created_ids,
-            "context_blocks_considered": [block["label"] for block in block_snapshot],
-            "synthesis": synthesis,
-            "reflection": reflection,
-            "transcript_processed": bool(payload.get("transcript_bundle")),
-            "clustering": clustering_summary,
-            **skill_curation,
-        }
-        summary.update(promotion_summary)
         _raise_if_run_canceled(ctx.uid, ctx.tenant_id, run_id)
-        completed_at = datetime.now(UTC).isoformat()
-        _update_curation_run(
-            run_id,
-            ctx.tenant_id,
-            CurationRunUpdate(status="completed", summary=summary, ended_at=completed_at, error={}),
-        )
-        queue.remove(run_id, tenant_id=ctx.tenant_id)
-        _publish_curation_status(
-            run_id,
-            "completed",
-            actor=ctx.uid,
-            output_bank_id=payload["output_bank_id"],
-            source_bank_id=payload["source_bank_id"],
-            output_mode=payload["output_mode"],
-        )
+        output = _produce_curation_output(ctx, cancel_event)
+        _complete_curation_run(ctx, queue, output, observation_result, run_t0)
     except CurationError:
         _handle_curation_cancel(ctx, queue)
     except Exception as exc:
@@ -6024,6 +6127,7 @@ def _curation_options_from_params(params: ManageCurationRunsParams) -> CurationR
         transcript_bundle=params.transcript_bundle,
         session_id=params.session_id,
         project_path=params.project_path,
+        novelty_top_n=params.novelty_top_n,
     )
 
 
@@ -6138,6 +6242,7 @@ def _create_curation_run(options: CurationRunAction, uid: str, tenant_id: str) -
         "transcript_bundle": options.transcript_bundle,
         "session_id": options.session_id,
         "project_path": options.project_path,
+        "novelty_top_n": options.novelty_top_n,
     }
     queue = OperationQueue(DB_PATH)
     queue.enqueue(
@@ -7370,7 +7475,7 @@ def _resume_pending_curation_runs() -> None:
         conn.close()
 
     for row in rows:
-        payload = _curation_payload_from_row(row)
+        payload = _payload_for_curation_row(row)
         if row["status"] == "running":
             _update_curation_run(row["id"], row["tenant_id"], CurationRunUpdate(status="pending"))
         OperationQueue(DB_PATH).enqueue(
@@ -7603,6 +7708,274 @@ def _start_maintenance_gc_thread() -> None:
     thread = threading.Thread(target=_maintenance_loop, daemon=True, name="foresight-maintenance-gc")
     thread.start()
     logger.info("Maintenance+GC thread started (interval=%sh)", interval_hours)
+
+
+# =============================================================================
+# Scheduled Curation Runs (FOR-44)
+# =============================================================================
+
+CURATION_SCHEDULE_ENV = "FORESIGHT_CURATION_INTERVAL_SECONDS"
+CURATION_OFFPEAK_ENV = "FORESIGHT_CURATION_OFFPEAK"
+CURATION_STALE_ENV = "FORESIGHT_CURATION_STALE_SECONDS"
+# A run older than this with no live worker is considered interrupted and
+# requeued; execution is idempotent so replay cannot duplicate observations.
+DEFAULT_CURATION_STALE_SECONDS = 6 * 3600
+_MINUTES_PER_HOUR = 60
+_HOURS_PER_DAY = 24
+
+
+def curation_schedule_interval_seconds() -> float:
+    """Seconds between scheduled curation sweeps; ``0`` disables (default)."""
+    raw = os.environ.get(CURATION_SCHEDULE_ENV, "0").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("invalid %s=%r — scheduled curation disabled", CURATION_SCHEDULE_ENV, raw)
+        return 0.0
+    return value if value > 0 and math.isfinite(value) else 0.0
+
+
+def _offpeak_window() -> tuple[int, int] | None:
+    """Parse ``FORESIGHT_CURATION_OFFPEAK`` as ``HH:MM-HH:MM`` (UTC minutes).
+
+    Returns ``None`` when unset/invalid (no restriction). An overnight
+    window (start > end) wraps past midnight.
+    """
+    raw = os.environ.get(CURATION_OFFPEAK_ENV, "").strip()
+    if not raw:
+        return None
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})", raw)
+    if not match:
+        logger.warning("invalid %s=%r — expected HH:MM-HH:MM", CURATION_OFFPEAK_ENV, raw)
+        return None
+    h1, m1, h2, m2 = (int(g) for g in match.groups())
+    hours = (h1, h2)
+    minutes = (m1, m2)
+    if not all(0 <= h < _HOURS_PER_DAY for h in hours) or not all(
+        0 <= m < _MINUTES_PER_HOUR for m in minutes
+    ):
+        logger.warning("invalid %s=%r — hour/minute out of range", CURATION_OFFPEAK_ENV, raw)
+        return None
+    return h1 * _MINUTES_PER_HOUR + m1, h2 * _MINUTES_PER_HOUR + m2
+
+
+def in_curation_offpeak_window(now: datetime | None = None) -> bool:
+    """True when ``now`` (UTC) falls inside the configured off-peak window."""
+    window = _offpeak_window()
+    if window is None:
+        return True
+    current = now or datetime.now(UTC)
+    minutes = current.hour * _MINUTES_PER_HOUR + current.minute
+    start, end = window
+    if start == end:
+        return True
+    if start < end:
+        return start <= minutes < end
+    return minutes >= start or minutes < end
+
+
+def _stored_curation_payload(run_id: str, tenant_id: str) -> dict[str, Any] | None:
+    """Payload persisted in the operations queue for a curation run, if any."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT payload FROM operations WHERE id = ? AND tenant_id = ? AND entity_type = 'curation_run'",
+            (run_id, tenant_id),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or not row["payload"]:
+        return None
+    try:
+        payload = json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _payload_for_curation_row(row: RowLike) -> dict[str, Any]:
+    """Rebuild a run payload, preferring the queued payload when present.
+
+    The operations payload carries fields that have no ``curation_runs``
+    column (``novelty_top_n``); the row rebuild is the fallback for runs
+    whose queue entry was already drained.
+    """
+    stored = _stored_curation_payload(row["id"], row["tenant_id"])
+    if stored is not None:
+        return stored
+    return _curation_payload_from_row(row)
+
+
+def _recover_stale_curation_runs(stale_seconds: float = DEFAULT_CURATION_STALE_SECONDS) -> int:
+    """Requeue pending/running runs whose worker is gone past the stale cutoff.
+
+    Runs still tracked by a live worker thread are left alone; fresh runs
+    (younger than ``stale_seconds``) are left alone too. Returns the number
+    of runs requeued. Safe to call repeatedly: claim is atomic and run
+    outputs are deleted+rewritten under the same ``curation_run:{id}`` tag.
+    """
+    cutoff = (datetime.now(UTC) - timedelta(seconds=stale_seconds)).isoformat()
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM curation_runs WHERE status IN ('pending', 'running')"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    recovered = 0
+    for row in rows:
+        run_id = row["id"]
+        tenant_id = row["tenant_id"]
+        worker = _CURATION_WORKERS.get(run_id)
+        if worker is not None and worker.is_alive():
+            continue
+        stamp = row["started_at"] or row["created_at"]
+        if stamp and stamp > cutoff:
+            continue
+        payload = _payload_for_curation_row(row)
+        # Refresh started_at so the next sweep sees a fresh stamp and does
+        # not re-enqueue the same run every tick while it waits for a worker.
+        _update_curation_run(
+            run_id,
+            tenant_id,
+            CurationRunUpdate(
+                status="pending" if row["status"] == "running" else None,
+                started_at=datetime.now(UTC).isoformat(),
+            ),
+        )
+        OperationQueue(DB_PATH).enqueue(
+            Operation(
+                id=run_id,
+                type=OperationType.CREATE,
+                entity_type="curation_run",
+                entity_id=run_id,
+                payload=payload,
+            ),
+            tenant_id=tenant_id,
+        )
+        _start_curation_worker(run_id, payload)
+        recovered += 1
+        logger.info("Requeued stale curation run %s (status was %s)", run_id, row["status"])
+    return recovered
+
+
+def _has_active_curation_run(uid: str, tenant_id: str) -> bool:
+    """True when the user already has a pending or running curation run."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM curation_runs WHERE user_id = ? AND tenant_id = ? "
+            "AND status IN ('pending', 'running') LIMIT 1",
+            (uid, tenant_id),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
+
+
+def _scheduled_curation_pairs(backend: Any) -> list[tuple[str, str, str]] | None:
+    """Distinct (user_id, tenant_id, bank_id) triples with live memories."""
+    return _active_maintenance_pairs(backend)
+
+
+def _run_scheduled_curation() -> None:
+    """One scheduler tick: recover stale runs, then create runs off-peak.
+
+    New runs are only created inside ``FORESIGHT_CURATION_OFFPEAK`` (when
+    configured) and skipped entirely for scopes that already have an active
+    run, so overlapping ticks cannot double-schedule.
+    """
+    backend = get_backend()
+    if backend is None:
+        logger.warning("Scheduled curation skipped: no backend initialised")
+        return
+
+    try:
+        stale_raw = os.environ.get(CURATION_STALE_ENV, "").strip()
+        stale_seconds = float(stale_raw) if stale_raw else DEFAULT_CURATION_STALE_SECONDS
+        if not (math.isfinite(stale_seconds) and stale_seconds > 0):
+            stale_seconds = DEFAULT_CURATION_STALE_SECONDS
+        recovered = _recover_stale_curation_runs(stale_seconds)
+        if recovered:
+            logger.info("Scheduled curation recovered %d stale run(s)", recovered)
+    except Exception:
+        logger.exception("Stale curation-run recovery failed")
+
+    if not in_curation_offpeak_window():
+        logger.info("Scheduled curation: outside off-peak window, skipping run creation")
+        return
+
+    pairs = _scheduled_curation_pairs(backend)
+    if pairs is None:
+        return
+    created = _create_scheduled_curation_runs(pairs)
+    if created:
+        logger.info("Scheduled curation created %d run(s)", created)
+
+
+def _create_scheduled_curation_runs(pairs: list[tuple[str, str, str]]) -> int:
+    """Create one reviewable curation run per active (user, tenant) scope.
+
+    Scopes with an existing pending/running run are skipped, so repeated
+    ticks cannot double-schedule. Returns the number of runs created.
+    """
+    seen: set[tuple[str, str]] = set()
+    created = 0
+    for uid, tid, bid in pairs:
+        if (uid, tid) in seen:
+            continue
+        seen.add((uid, tid))
+        try:
+            if _has_active_curation_run(uid, tid):
+                continue
+            options = CurationRunAction(
+                action="create",
+                source_bank_id=bid or None,
+                policy_mode="rebalance",
+                tool_access="observe",
+                output_mode="reviewable_output",
+                run_clustering=False,
+            )
+            set_current_tenant_id(tid)
+            result = _create_curation_run(options, uid, tid)
+            try:
+                payload = json.loads(result)
+            except (TypeError, ValueError):
+                payload = {}
+            if payload.get("ok"):
+                created += 1
+        except Exception:
+            logger.exception("Scheduled curation failed for user=%s tenant=%s", uid, tid)
+        finally:
+            reset_tenant_context()
+    return created
+
+
+def _start_curation_scheduler_thread() -> None:
+    """Daemon thread that runs scheduled curation sweeps (FOR-44).
+
+    Disabled unless ``FORESIGHT_CURATION_INTERVAL_SECONDS`` is a positive
+    number; ``FORESIGHT_CURATION_OFFPEAK`` (``HH:MM-HH:MM`` UTC) restricts
+    run creation to that window. Stale-run recovery runs every tick
+    regardless of the window.
+    """
+    interval = curation_schedule_interval_seconds()
+    if interval <= 0:
+        return
+
+    def _loop() -> None:
+        time.sleep(min(120.0, interval))
+        while True:
+            try:
+                _run_scheduled_curation()
+            except Exception:
+                logger.exception("Curation scheduler thread caught unexpected exception")
+            time.sleep(interval)
+
+    thread = threading.Thread(target=_loop, daemon=True, name="foresight-curation-scheduler")
+    thread.start()
+    logger.info("Curation scheduler thread started (interval=%ss)", interval)
 
 
 def _start_sync_thread() -> None:
@@ -7887,6 +8260,7 @@ def main(host: str | None = None, port: int | None = None) -> None:
     _resume_pending_curation_runs()
     _start_decay_sweep_thread()
     _start_maintenance_gc_thread()
+    _start_curation_scheduler_thread()
     _start_sync_thread()
 
     reg = get_memory_hook_registry()

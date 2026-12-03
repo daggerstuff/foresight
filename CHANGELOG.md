@@ -25,6 +25,21 @@ All notable changes to Foresight MCP are documented here.
   `submit_mirror_proposals`. Sensitive/encrypted rows render as redacted
   stubs. CLI: `foresight memory export <dir> --markdown` and the `foresight
   mirror` group (`sync`, `proposals`, `submit`).
+- **Surprise-first, gate-first consolidation (FOR-41/42/43/44/45):**
+  Observation curation now supports novelty-first selection — memories are
+  ranked by pgvector distance to the nearest existing observation embedding
+  and only the top-N (`novelty_top_n` on `manage_curation_runs`, or
+  `FORESIGHT_CURATION_NOVELTY_TOP_N`) are scanned — followed by a reranker
+  gate (`FORESIGHT_RERANK_ENABLED`) that drops low-evidence candidates before
+  synthesis. Curation runs can be scheduled (`FORESIGHT_CURATION_INTERVAL_SECONDS`,
+  optionally restricted to a `FORESIGHT_CURATION_OFFPEAK` UTC window), are
+  idempotent under replay (`pattern_key` upserts, `curation_run:{id}`-tagged
+  outputs), and resumable: runs whose worker disappears are requeued after
+  `FORESIGHT_CURATION_STALE_SECONDS`. Every pass records cost/yield metrics
+  (memories scanned/selected, candidates, rerank-gated, observations
+  created/refined, `llm_calls`, latency) per selection mode in telemetry and
+  in the run summary. Schema migration 34 adds `observations.embedding`,
+  `embedding_provider`, and `embedding_dimension`.
 - **Rules as a never-truncated lane (`foresight.block_registry`, `foresight.context_blocks`, `foresight.injection_budget`, FOR-32):**
   Added a registered `rules` context block schema (`statement`, `strength`
   `must | must_not | should`, `applies_when`, `exception`, `source`), condition-
