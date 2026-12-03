@@ -640,7 +640,9 @@ def _read_hook_input(stdin_text):
     text_in = stdin_text or ""
     if stdin_text is None:
         with suppress(Exception):
-            if not sys.stdin.isatty():
+            # A stream without isatty (a test double, a pipe wrapper) is not a
+            # terminal: read it. Only a real terminal blocks, so only skip there.
+            if not getattr(sys.stdin, "isatty", lambda: False)():
                 text_in = sys.stdin.read()
     if not text_in.strip():
         return {}
