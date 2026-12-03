@@ -1,0 +1,35 @@
+foresight/observations.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 289,485,508
+  s_f01c6f9d11db94::t_8e8c658f698123 349-356
+  s_f01c6f9d11db94::t_fc40c03e1410dc 379-381
+  s_f01c6f9d11db94::t_d1f9f629a31f15 409-411
+tests/test_rules_lane.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 9
+foresight/telemetry.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 197
+tests/test_observations.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 11-12,22,26-39,161,165-167,169,175,178,180,194,200,206,218-221,227-231,237,240-242,244-247
+foresight/reflection_engine.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 407
+foresight/server.py
+  s_f01c6f9d11db94::t_ba857d2e6c21bb 7711
+  s_f01c6f9d11db94::t_e27971c00cde2e 5766,7529,7593
+tests/test_curation_scheduler.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 14-16,31-32,72,78,85-86,130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3562b4544ec06f3e0f39cef268d047f6e9145b49",
+  "prompts": {},
+  "sessions": {
+    "s_f01c6f9d11db94": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "likeable-client",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
