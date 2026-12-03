@@ -1,0 +1,77 @@
+foresight/backend/schema_ddl.py
+  s_f01c6f9d11db94::t_03e27ddee0f848 835-840,843-846
+  s_f01c6f9d11db94::t_a7c9cab51e7f8c 834,841-842
+tests/test_backend_migrations.py
+  s_f01c6f9d11db94::t_208916d649d58b 312-313
+  s_f01c6f9d11db94::t_ee0ec40b761434 67-71
+foresight/reranker.py
+  s_f01c6f9d11db94::t_23caf3e7d424ef 125-158
+foresight/telemetry.py
+  s_f01c6f9d11db94::t_e9d55fda223c33 67
+  s_f01c6f9d11db94::t_353ff14e282daf 105-107
+  s_f01c6f9d11db94::t_a5a1af92443339 63-66,68-71
+  s_f01c6f9d11db94::t_e5069a8d719357 184,188-191,196,200-206
+  s_f01c6f9d11db94::t_927e3552815a5c 185-187,192-195,197-199,207-240
+  s_f01c6f9d11db94::t_ffdd0ea9feda89 327-346,348-352
+foresight/observations.py
+  s_f01c6f9d11db94::t_2ed488f7c6872a 721-729
+  s_f01c6f9d11db94::t_e449c62db25d59 638-642
+  s_f01c6f9d11db94::t_0578869b203ce1 733-734
+  s_f01c6f9d11db94::t_61d1c034e0f911 601-603
+  s_f01c6f9d11db94::t_6ef9e5a6430084 23,35-43,54-60
+  s_f01c6f9d11db94::t_e887df4b4b762d 44
+  s_f01c6f9d11db94::t_1b4ab5be215658 745,748
+  s_f01c6f9d11db94::t_bf632290dd46d2 685-691,693-697
+  s_f01c6f9d11db94::t_43adce4bd66d9d 650,658-664,684,718-720,730,739-741,746-747,749-750
+  s_f01c6f9d11db94::t_dec14c23fd7449 272-522
+  s_f01c6f9d11db94::t_9527b6f3b0dd34 61
+  s_f01c6f9d11db94::t_ea37cf73544f4e 731
+  s_f01c6f9d11db94::t_8c3af42b1108c8 751-752
+foresight/server.py
+  s_f01c6f9d11db94::t_3ac8f3dd748358 5960
+  s_f01c6f9d11db94::t_564ac9ad6318b2 5877-5887,5900,5909-5912,5915-5916
+  s_f01c6f9d11db94::t_c7d462a145fd27 7612-7621
+  s_f01c6f9d11db94::t_dd1415384ccc3c 6075
+  s_f01c6f9d11db94::t_7f6e360ec1f6b8 28
+  s_f01c6f9d11db94::t_ef474213f10eb8 797-803
+  s_f01c6f9d11db94::t_b8c1a1f00925c7 5736-5749
+  s_f01c6f9d11db94::t_ffe5aa986699d7 4267-4269
+  s_f01c6f9d11db94::t_f24b39e633a19e 7488-7497,7500-7526,7532-7533,7535-7542,7544-7611,7622-7686,7691,7698-7726,7728-7755
+  s_f01c6f9d11db94::t_b4fd0e965f1bd4 5750-5876
+  s_f01c6f9d11db94::t_5f731f71bf8c10 7687-7690,7692-7697,7727
+  s_f01c6f9d11db94::t_410c744ac50643 506-512
+  s_f01c6f9d11db94::t_cb530e57044db9 8038
+  s_f01c6f9d11db94::t_8323311de1e7c8 7527-7531,7534
+  s_f01c6f9d11db94::t_58063e9fc7fd7e 7543
+  s_f01c6f9d11db94::t_b704c2524002ac 7498-7499
+  s_f01c6f9d11db94::t_7edf422cf688d8 7255
+  s_f01c6f9d11db94::t_5d7da00dccc38b 4270
+tests/test_observations.py
+  s_f01c6f9d11db94::t_8bb76de3a073a0 11-12
+  s_f01c6f9d11db94::t_8217fded448d21 142-235
+tests/test_curation_scheduler.py
+  s_f01c6f9d11db94::t_7018e948cc7734 1-140
+README.md
+  s_f01c6f9d11db94::t_f6ab03853aada1 146-149
+CHANGELOG.md
+  s_f01c6f9d11db94::t_8bc634c4ed9ceb 9-23
+foresight/reflection_engine.py
+  s_f01c6f9d11db94::t_52a323bda01fe7 405-424
+  s_f01c6f9d11db94::t_8c02ade4c84195 27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1acc8a4fb92b56d90609269a503e28600bd4f994",
+  "prompts": {},
+  "sessions": {
+    "s_f01c6f9d11db94": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "likeable-client",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
