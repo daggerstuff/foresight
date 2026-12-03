@@ -321,9 +321,7 @@ def _embed_observation_text(text: str) -> tuple[str, int, bytes] | None:
         return None
 
 
-def _store_observation_embedding(
-    observation_id: str, *, user_id: str, tenant_id: str, text: str
-) -> None:
+def _store_observation_embedding(observation_id: str, *, user_id: str, tenant_id: str, text: str) -> None:
     """Persist the embedding for an observation's distilled text (best-effort)."""
     embedded = _embed_observation_text(text)
     if embedded is None:
@@ -383,6 +381,14 @@ def _backfill_observation_embeddings(scope: UserScope, provider: str, dimension:
     return embedded_count
 
 
+def _try_deserialize_vector(blob: Any, dimension: int) -> list[float] | None:
+    """Deserialize a packed embedding; ``None`` on corrupt/foreign blobs."""
+    try:
+        return deserialize_vector(bytes(blob), dimension)
+    except Exception:
+        return None
+
+
 def _observation_vectors(scope: UserScope) -> tuple[list[list[float]], str, int]:
     """Current-provider embedding vectors for the scope's active observations.
 
@@ -405,10 +411,9 @@ def _observation_vectors(scope: UserScope) -> tuple[list[list[float]], str, int]
             continue
         if row.get("embedding_provider") != provider or int(row.get("embedding_dimension") or 0) != dimension:
             continue
-        try:
-            vectors.append(deserialize_vector(bytes(blob), dimension))
-        except Exception:
-            continue
+        vec = _try_deserialize_vector(blob, dimension)
+        if vec is not None:
+            vectors.append(vec)
     return vectors, provider, dimension
 
 
@@ -436,10 +441,9 @@ def _memory_embedding_map(
     for row in rows:
         if int(row.get("dimension") or 0) != dimension:
             continue
-        try:
-            vectors[row["memory_id"]] = deserialize_vector(bytes(row["vector"]), dimension)
-        except Exception:
-            continue
+        vec = _try_deserialize_vector(row["vector"], dimension)
+        if vec is not None:
+            vectors[row["memory_id"]] = vec
     return vectors
 
 
@@ -513,7 +517,7 @@ def _apply_novelty_selection(
     # order at the end rather than being treated as maximally novel.
     order = sorted(
         range(len(rows)),
-        key=lambda i: (scores[i] is None, -(scores[i] if scores[i] is not None else 0.0), i),
+        key=lambda i: (scores[i] is None, -(scores[i] or 0.0), i),
     )
     selected = [rows[i] for i in order[:top_n]]
     stats["selection"] = "novelty"
@@ -536,11 +540,7 @@ def _apply_rerank_gate(
     gated = 0
     threshold = gate_min_score()
     for candidate in candidates:
-        docs = [
-            contents[mid]
-            for mid in candidate.get("supporting_memory_ids") or []
-            if contents.get(mid)
-        ][:8]
+        docs = [contents[mid] for mid in candidate.get("supporting_memory_ids") or [] if contents.get(mid)][:8]
         scores = rerank_scores(candidate["observation_text"], docs) if docs else None
         if scores is None:
             kept.append(candidate)

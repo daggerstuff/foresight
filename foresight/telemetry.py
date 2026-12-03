@@ -213,7 +213,7 @@ class TelemetryStore:
         if selection not in ("novelty", "recency"):
             selection = "recency"
         m = metrics or {}
-        entry = {
+        entry: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "selection": selection,
             "memories_scanned": int(m.get("memories_scanned") or 0),

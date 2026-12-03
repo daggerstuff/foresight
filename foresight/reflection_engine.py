@@ -405,9 +405,7 @@ class ReflectionEngine:
 
         return self._apply_rerank_gate(insights, rows)
 
-    def _apply_rerank_gate(
-        self, insights: list[ReflectionInsight], rows: list
-    ) -> list[ReflectionInsight]:
+    def _apply_rerank_gate(self, insights: list[ReflectionInsight], rows: list) -> list[ReflectionInsight]:
         """Cheap pre-synthesis gate (FOR-43): drop insights the reranker
         scores below ``FORESIGHT_RERANK_GATE_MIN_SCORE``.
 

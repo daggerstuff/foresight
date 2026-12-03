@@ -11,6 +11,9 @@ from foresight.tenant_context import reset_tenant_context, set_current_account_i
 
 TENANT = "_test_"
 USER = "_test_user_"
+_INTERVAL_ENV_VALUE = "3600"
+_INTERVAL_SECONDS = 3600.0
+_EXPECTED_SCOPES = 2
 
 
 @pytest.fixture(autouse=True)
@@ -25,8 +28,8 @@ def test_schedule_interval_defaults_disabled(monkeypatch):
     monkeypatch.delenv(server.CURATION_SCHEDULE_ENV, raising=False)
     assert server.curation_schedule_interval_seconds() == 0.0
 
-    monkeypatch.setenv(server.CURATION_SCHEDULE_ENV, "3600")
-    assert server.curation_schedule_interval_seconds() == 3600.0
+    monkeypatch.setenv(server.CURATION_SCHEDULE_ENV, _INTERVAL_ENV_VALUE)
+    assert server.curation_schedule_interval_seconds() == _INTERVAL_SECONDS
 
     for bad in ("bogus", "-5", "nan", "inf"):
         monkeypatch.setenv(server.CURATION_SCHEDULE_ENV, bad)
@@ -66,21 +69,21 @@ def test_create_scheduled_runs_dedupes_scopes(monkeypatch):
     """One run per (user, tenant); repeated bank rows for a scope collapse."""
     calls: list[tuple[str, str]] = []
 
-    def fake_create(options, uid, tenant_id):
+    def fake_create(_options, uid, tenant_id):
         calls.append((uid, tenant_id))
         return '{"ok": true}'
 
     monkeypatch.setattr(server, "_create_curation_run", fake_create)
     pairs = [("u1", "t1", "b1"), ("u1", "t1", "b2"), ("u2", "t1", "b3")]
-    assert server._create_scheduled_curation_runs(pairs) == 2
+    assert server._create_scheduled_curation_runs(pairs) == _EXPECTED_SCOPES
     assert calls == [("u1", "t1"), ("u2", "t1")]
 
 
 def test_create_scheduled_runs_skips_scopes_with_active_run(monkeypatch):
     """Scopes that already have a pending/running run are not re-scheduled."""
     calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(server, "_create_curation_run", lambda o, u, t: calls.append((u, t)) or '{"ok": true}')
-    monkeypatch.setattr(server, "_has_active_curation_run", lambda uid, tid: True)
+    monkeypatch.setattr(server, "_create_curation_run", lambda *_a: calls.append(_a[1:]) or '{"ok": true}')
+    monkeypatch.setattr(server, "_has_active_curation_run", lambda *_a: True)
 
     pairs = [("u1", "t1", "b1"), ("u2", "t1", "b3")]
     assert server._create_scheduled_curation_runs(pairs) == 0
@@ -124,7 +127,7 @@ def _run_status(run_id: str) -> str:
 
 def test_recover_stale_curation_runs_requeues_dead_runs(monkeypatch):
     """Stale pending/running runs with no live worker are requeued once."""
-    monkeypatch.setattr(server, "_start_curation_worker", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_start_curation_worker", lambda *_a, **_k: None)
     old = (datetime.now(UTC) - timedelta(days=2)).isoformat()
     fresh = datetime.now(UTC).isoformat()
     _insert_curation_run("run-stale", "running", old)

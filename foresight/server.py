@@ -5933,7 +5933,7 @@ class _CurationOutput:
 
 def _crystallize_skills_for_run(ctx: _CurationContext, payload: dict[str, Any]) -> dict[str, Any]:
     """Stage SKILL.md artifacts from the run's bank; empty when access is off."""
-    empty = {"skill_candidates": [], "staged_skills": [], "retired_skills": []}
+    empty: dict[str, Any] = {"skill_candidates": [], "staged_skills": [], "retired_skills": []}
     if payload["tool_access"] == "disabled":
         return empty
     try:
@@ -7751,9 +7751,7 @@ def _offpeak_window() -> tuple[int, int] | None:
     h1, m1, h2, m2 = (int(g) for g in match.groups())
     hours = (h1, h2)
     minutes = (m1, m2)
-    if not all(0 <= h < _HOURS_PER_DAY for h in hours) or not all(
-        0 <= m < _MINUTES_PER_HOUR for m in minutes
-    ):
+    if not all(0 <= h < _HOURS_PER_DAY for h in hours) or not all(0 <= m < _MINUTES_PER_HOUR for m in minutes):
         logger.warning("invalid %s=%r — hour/minute out of range", CURATION_OFFPEAK_ENV, raw)
         return None
     return h1 * _MINUTES_PER_HOUR + m1, h2 * _MINUTES_PER_HOUR + m2
@@ -7817,9 +7815,7 @@ def _recover_stale_curation_runs(stale_seconds: float = DEFAULT_CURATION_STALE_S
     cutoff = (datetime.now(UTC) - timedelta(seconds=stale_seconds)).isoformat()
     conn = get_db_connection()
     try:
-        rows = conn.execute(
-            "SELECT * FROM curation_runs WHERE status IN ('pending', 'running')"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM curation_runs WHERE status IN ('pending', 'running')").fetchall()
     finally:
         conn.close()
 
@@ -7937,7 +7933,7 @@ def _create_scheduled_curation_runs(pairs: list[tuple[str, str, str]]) -> int:
                 output_mode="reviewable_output",
                 run_clustering=False,
             )
-            set_current_tenant_id(tid)
+            set_current_account_id(tid)
             result = _create_curation_run(options, uid, tid)
             try:
                 payload = json.loads(result)
