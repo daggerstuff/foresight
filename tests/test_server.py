@@ -2603,7 +2603,7 @@ def test_capture_in_flight_memory_error_is_not_reported_as_stored():
 def test_capture_in_flight_memory_duplicate_reports_duplicate_status():
     """FOR-95: a deduplicated capture reports ``duplicate``, not a fresh
     'stored' id the caller could mistake for a new memory."""
-    marker = hashlib.md5(b"for95_dup").hexdigest()[:8]
+    marker = hashlib.md5(b"for95_dup", usedforsecurity=False).hexdigest()[:8]
     content = f"for95 duplicate payload {marker} " + ("padding " * 80)
     first = json.loads(capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, user_id="_test_user_")))
     assert first["status"] == "stored"
