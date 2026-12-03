@@ -125,26 +125,34 @@ def rerank_active() -> bool:
 def rerank_scores(query: str, documents: list[str]) -> list[float] | None:
     """Score ``documents`` against ``query`` with the active reranker.
 
-    Returns ``None`` when the stage is disabled, unavailable, or scoring
-    fails — callers treat ``None`` as "no gate" and keep everything, so a
-    missing reranker never silently drops content. Never raises.
+    Returns one sigmoid-normalized relevance probability in ``[0, 1]`` per
+    document — cross-encoder logits are unbounded and often negative, so
+    callers that threshold (the consolidation gates) compare against a
+    probability scale, not raw logits. Returns ``None`` when the stage is
+    disabled, unavailable, or scoring fails — callers treat ``None`` as
+    "no gate" and keep everything, so a missing reranker never silently
+    drops content. Never raises.
     """
     reranker = get_reranker()
     if reranker is None or not documents:
         return None
     try:
-        return reranker.rerank(query, documents)
+        return [_sigmoid(float(score)) for score in reranker.rerank(query, documents)]
     except Exception as exc:
         logger.warning("rerank gate scoring failed: %s — gate skipped", exc)
         return None
 
 
 def gate_min_score() -> float:
-    """Minimum cross-encoder score for a gated candidate to survive.
+    """Minimum normalized relevance for a gated candidate to survive.
 
     ``FORESIGHT_RERANK_GATE_MIN_SCORE`` (default ``0.0``) is shared by the
-    consolidation gates in ``observations`` and ``reflection_engine``. A
-    non-numeric value falls back to the default.
+    consolidation gates in ``observations`` and ``reflection_engine``. The
+    threshold compares against the sigmoid-normalized scores returned by
+    ``rerank_scores``, so valid values live on the ``[0, 1]`` probability
+    scale — ``0.0`` keeps everything scoring above a coin flip, ``0.5``
+    requires clear relevance. A non-numeric value falls back to the
+    default.
     """
     raw = os.environ.get("FORESIGHT_RERANK_GATE_MIN_SCORE", "").strip()
     if not raw:
