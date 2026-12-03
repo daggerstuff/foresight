@@ -151,7 +151,8 @@ if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ]; }; then
     mkdir -p "$CREDS_DIR"
     touch "$CREDS_FILE"
     chmod 600 "$CREDS_FILE"
-    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" credentials
+    env CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" \
+      python3 "$PLUGIN_DIR/install_support.py" credentials
     _ok "Wrote credentials to $CREDS_FILE"
   fi
 fi
