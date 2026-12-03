@@ -146,8 +146,8 @@ if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ]; }; then
 fi
 
 run_support() {
-  PLUGIN_DIR="$PLUGIN_DIR" HOOK_CMD="$HOOK_CMD" MCP_URL="$MCP_URL" \
-  API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" "$@"
+  env PLUGIN_DIR="$PLUGIN_DIR" HOOK_CMD="$HOOK_CMD" MCP_URL="$MCP_URL" \
+    API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" "$@"
 }
 
 # ── Codex ────────────────────────────────────────────────────────────────────

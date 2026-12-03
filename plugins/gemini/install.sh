@@ -159,8 +159,8 @@ fi
 
 run_support() {
   # "$@" is the install_support.py subcommand; env is supplied by the caller.
-  PLUGIN_DIR="$PLUGIN_DIR" HOOK_CMD="$HOOK_CMD" MCP_URL="$MCP_URL" \
-  API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" "$@"
+  env PLUGIN_DIR="$PLUGIN_DIR" HOOK_CMD="$HOOK_CMD" MCP_URL="$MCP_URL" \
+    API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" "$@"
 }
 
 # ── Gemini CLI ───────────────────────────────────────────────────────────────
