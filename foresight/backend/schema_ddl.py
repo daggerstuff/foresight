@@ -844,6 +844,17 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE mental_models ADD COLUMN refresh_watermark TEXT",
         "CREATE INDEX IF NOT EXISTS idx_mental_models_pinned ON mental_models(tenant_id, user_id, pinned)",
     ],
+    34: [
+        # FOR-42 / FOR-41 surprise-first consolidation: observations carry the
+        # embedding of their distilled text (packed float32, same encoding as
+        # memory_embeddings.vector) so curation can rank recent memories by
+        # distance to the nearest existing observation. Provider and
+        # dimension are recorded because vectors from different embedders are
+        # not comparable; NULL until the first embedding backfill.
+        "ALTER TABLE observations ADD COLUMN embedding BLOB",
+        "ALTER TABLE observations ADD COLUMN embedding_provider TEXT",
+        "ALTER TABLE observations ADD COLUMN embedding_dimension INTEGER",
+    ],
 }
 
 

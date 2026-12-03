@@ -64,9 +64,11 @@ class TestSqliteMigrationRunner:
             backend.connect()
             try:
                 applied = run_migrations(backend)
-                max_version = max(SCHEMA_MIGRATIONS)
-                assert applied == list(range(1, max_version + 1))
-                assert current_version(backend) == max_version
+                # Versions are append-only and parallel branches may claim
+                # numbers this branch does not define, so the applied set is
+                # the sorted key set rather than a contiguous 1..max range.
+                assert applied == sorted(SCHEMA_MIGRATIONS)
+                assert current_version(backend) == max(SCHEMA_MIGRATIONS)
             finally:
                 backend.close()
 
@@ -307,9 +309,8 @@ class TestPostgresMigrationRunner:
             backend.execute("DROP TABLE IF EXISTS schema_migrations CASCADE")
             backend.execute("DROP TABLE IF EXISTS memories CASCADE")
             applied = run_migrations(backend)
-            max_version = max(SCHEMA_MIGRATIONS)
-            assert applied == list(range(1, max_version + 1))
-            assert current_version(backend) == max_version
+            assert applied == sorted(SCHEMA_MIGRATIONS)
+            assert current_version(backend) == max(SCHEMA_MIGRATIONS)
             assert backend.table_exists("memories") is True
             # v19 must leave no btree on raw content (the ~2704-byte index
             # row cap made every memory over that size un-storable).

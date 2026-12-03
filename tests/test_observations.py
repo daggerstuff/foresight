@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from foresight import observations as observations_module
-from foresight.observations import list_observations
+from foresight.observations import curate_observations as obs_curate, list_observations
 from foresight.reflect import UserScope
 from foresight.server import (
     USER_ID,
@@ -20,9 +20,24 @@ from foresight.server import (
     inject_context,
     manage_memories,
 )
+from foresight.telemetry import TelemetryStore
 from foresight.tenant_context import reset_tenant_context, set_current_account_id, set_current_user_id
 
 TENANT = "_test_"
+_NOVELTY_PROBE_COUNT = 3
+_NOVELTY_TOP_N = 1
+_NOVELTY_ENV_TOP_N = 2
+_TELEMETRY_SCAN_NOVELTY = 10
+_TELEMETRY_SCAN_RECENCY = 50
+_TELEMETRY_CANDIDATES_NOVELTY = 3
+_TELEMETRY_CANDIDATES_RECENCY = 5
+_TELEMETRY_CREATED_NOVELTY = 2
+_TELEMETRY_REFINED_RECENCY = 1
+_TELEMETRY_LLM_CALLS_RECENCY = 2
+_TELEMETRY_LATENCY_NOVELTY_MS = 100.0
+_TELEMETRY_LATENCY_RECENCY_MS = 200.0
+_TELEMETRY_RUNS_TOTAL = 3
+_TELEMETRY_RECENCY_RUNS = 2
 
 
 @pytest.fixture(autouse=True)
@@ -592,3 +607,95 @@ def test_a_replacement_that_loses_the_update_race_defers_to_the_newer_row(monkey
     assert deferred["observation_text"] == "Run the migration smoke check."
     assert deferred["supporting_episode_ids"] == ["ep-a"]
     assert deferred["version"] == seeded["version"] + 1
+
+
+def test_novelty_top_n_limits_selected_memories():
+    """FOR-42: surprise-first selection keeps only the top-N scanned rows."""
+    stamp = datetime.now(UTC).isoformat()
+    for i in range(_NOVELTY_PROBE_COUNT):
+        _store(f"novelty lane signal {i} keeps recurring ({stamp})", category="novelcat")
+
+    scope = UserScope(USER_ID, TENANT)
+    result = obs_curate(scope, category="novelcat", novelty_top_n=_NOVELTY_TOP_N)
+    assert result["memories_scanned"] == _NOVELTY_PROBE_COUNT
+    assert result["memories_selected"] == _NOVELTY_TOP_N
+    assert result["novelty"]["enabled"] is True
+    assert result["novelty"]["top_n"] == _NOVELTY_TOP_N
+
+
+def test_novelty_top_n_env_fallback(monkeypatch):
+    """FORESIGHT_CURATION_NOVELTY_TOP_N applies when no arg is passed."""
+    stamp = datetime.now(UTC).isoformat()
+    for i in range(_NOVELTY_PROBE_COUNT):
+        _store(f"env novelty signal {i} recurring ({stamp})", category="envnovel")
+
+    monkeypatch.setenv(observations_module.NOVELTY_TOP_N_ENV, str(_NOVELTY_ENV_TOP_N))
+    result = obs_curate(UserScope(USER_ID, TENANT), category="envnovel")
+    assert result["memories_selected"] == _NOVELTY_ENV_TOP_N
+    assert result["novelty"]["enabled"] is True
+
+
+def test_rerank_gate_filters_low_scoring_candidates(monkeypatch):
+    """FOR-43: candidates below the gate score are dropped pre-upsert."""
+    rows = [{"id": "m1", "content": "supporting evidence"}]
+    candidate = {
+        "pattern_key": "k",
+        "observation_text": "recurring pattern",
+        "supporting_memory_ids": ["m1"],
+    }
+
+    monkeypatch.setattr(observations_module, "gate_min_score", lambda: 0.5)
+    monkeypatch.setattr(observations_module, "rerank_scores", lambda *_a: [0.2])
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == []
+    assert stats["gated"] == 1
+    assert stats["active"] is True
+
+    monkeypatch.setattr(observations_module, "rerank_scores", lambda *_a: [0.9])
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == [candidate]
+    assert stats["gated"] == 0
+
+    # Inactive reranker (scores None) keeps everything.
+    monkeypatch.setattr(observations_module, "rerank_scores", lambda *_a: None)
+    kept, stats = observations_module._apply_rerank_gate(rows, [candidate])
+    assert kept == [candidate]
+    assert stats["active"] is False
+
+
+def test_record_curation_aggregates_by_selection(tmp_path):
+    """FOR-45: telemetry keeps per-selection cost/yield aggregates."""
+    store = TelemetryStore(file_path=tmp_path / "telemetry.json")
+    store.record_curation(
+        selection="novelty",
+        metrics={
+            "memories_scanned": _TELEMETRY_SCAN_NOVELTY,
+            "candidates": _TELEMETRY_CANDIDATES_NOVELTY,
+            "observations_created": _TELEMETRY_CREATED_NOVELTY,
+            "latency_ms": _TELEMETRY_LATENCY_NOVELTY_MS,
+        },
+    )
+    store.record_curation(
+        selection="recency",
+        metrics={
+            "memories_scanned": _TELEMETRY_SCAN_RECENCY,
+            "candidates": _TELEMETRY_CANDIDATES_RECENCY,
+            "observations_refined": _TELEMETRY_REFINED_RECENCY,
+            "llm_calls": _TELEMETRY_LLM_CALLS_RECENCY,
+            "latency_ms": _TELEMETRY_LATENCY_RECENCY_MS,
+        },
+    )
+    store.record_curation(selection="bogus", metrics={})
+
+    summary = store.get_summary()["curation"]
+    assert summary["total_runs"] == _TELEMETRY_RUNS_TOTAL
+    novelty = summary["by_selection"]["novelty"]
+    assert novelty["runs"] == 1
+    assert novelty["memories_scanned"] == _TELEMETRY_SCAN_NOVELTY
+    assert novelty["observations_per_run"] == float(_TELEMETRY_CREATED_NOVELTY)
+    assert novelty["avg_latency_ms"] == _TELEMETRY_LATENCY_NOVELTY_MS
+    recency = summary["by_selection"]["recency"]
+    assert recency["runs"] == _TELEMETRY_RECENCY_RUNS
+    assert recency["llm_calls"] == _TELEMETRY_LLM_CALLS_RECENCY
+    assert recency["memories_scanned"] == _TELEMETRY_SCAN_RECENCY
+    assert len(summary["recent"]) == _TELEMETRY_RUNS_TOTAL

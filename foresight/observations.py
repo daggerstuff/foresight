@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -31,7 +32,16 @@ from typing import Any
 from .enhanced_synthesizer import EnhancedMemorySynthesizer
 from .memory_types import MemoryObject
 from .reflect import UserScope, _connect, _fetch_all, _fetch_one
-from .sql_helpers import join_sql_parts
+from .reranker import gate_min_score, rerank_scores
+from .semantic_search import (
+    cosine_similarity,
+    deserialize_vector,
+    get_embedder,
+    resolve_provider,
+    serialize_vector,
+)
+from .sql_helpers import join_sql_parts, placeholders
+from .telemetry import get_telemetry_store
 
 logger = logging.getLogger("foresight_observations")
 
@@ -40,6 +50,14 @@ MAX_INJECTION_OBSERVATIONS = 3
 _RECENCY_HALF_LIFE_DAYS = 30.0
 _MAX_SUMMARY_CHARS = 200
 _ARCHIVE_LISTENERS: list[Callable[[str, str, str], Any]] = []
+
+# FOR-42 surprise-first consolidation: when set (arg or env), curation keeps
+# only the top-N most novel memories instead of the most recent ``limit``.
+NOVELTY_TOP_N_ENV = "FORESIGHT_CURATION_NOVELTY_TOP_N"
+# Bound on lazy observation-embedding backfill per curation call.
+_OBSERVATION_EMBEDDING_BACKFILL_CAP = 100
+# Bound on memory ids per embedding lookup.
+_MEMORY_EMBEDDING_LOOKUP_CAP = 500
 
 
 def register_archive_listener(listener: Callable[[str, str, str], Any]) -> None:
@@ -286,6 +304,257 @@ def _detect_candidates(rows: list[dict]) -> list[dict[str, Any]]:
     return candidates
 
 
+def _embed_observation_text(text: str) -> tuple[str, int, bytes] | None:
+    """Embed observation text with the resolved default provider.
+
+    Returns ``(provider, dimension, packed_vector)`` or ``None`` when the
+    embedder is unavailable — embedding is best-effort and never blocks
+    curation.
+    """
+    try:
+        provider = resolve_provider()
+        embedder = get_embedder(provider)
+        vec = embedder.embed(text)
+        return provider, embedder.dimension, serialize_vector(vec)
+    except Exception as exc:
+        logger.debug("observation embedding failed: %s", exc)
+        return None
+
+
+def _store_observation_embedding(observation_id: str, *, user_id: str, tenant_id: str, text: str) -> None:
+    """Persist the embedding for an observation's distilled text (best-effort)."""
+    embedded = _embed_observation_text(text)
+    if embedded is None:
+        return
+    provider, dimension, blob = embedded
+    try:
+        _execute(
+            """UPDATE observations SET embedding = ?, embedding_provider = ?,
+               embedding_dimension = ?
+               WHERE id = ? AND tenant_id = ? AND user_id = ?""",
+            (blob, provider, dimension, observation_id, tenant_id, user_id),
+        )
+    except Exception as exc:
+        logger.debug("storing observation embedding failed: %s", exc)
+
+
+def _observation_embedding_rows(scope: UserScope) -> list[dict]:
+    """Active/refined observations for the scope with their embedding state."""
+    frag, ns_params = _ns_clause(scope.agent_id, scope.project)
+    return _fetch_all(
+        join_sql_parts(
+            "SELECT id, observation_text, embedding, embedding_provider, embedding_dimension "
+            "FROM observations WHERE tenant_id = ? AND user_id = ? "
+            "AND status IN ('active','refined') ",
+            frag,
+        ),
+        (scope.tenant_id, scope.user_id, *ns_params),
+    )
+
+
+def _backfill_observation_embeddings(scope: UserScope, provider: str, dimension: int) -> int:
+    """Embed observations missing a current-provider vector; returns count."""
+    embedded_count = 0
+    for row in _observation_embedding_rows(scope):
+        if embedded_count >= _OBSERVATION_EMBEDDING_BACKFILL_CAP:
+            break
+        if (
+            row.get("embedding") is not None
+            and row.get("embedding_provider") == provider
+            and int(row.get("embedding_dimension") or 0) == dimension
+        ):
+            continue
+        result = _embed_observation_text(row["observation_text"])
+        if result is None:
+            continue
+        prov, dim, blob = result
+        try:
+            _execute(
+                """UPDATE observations SET embedding = ?, embedding_provider = ?,
+                   embedding_dimension = ?
+                   WHERE id = ? AND tenant_id = ? AND user_id = ?""",
+                (blob, prov, dim, row["id"], scope.tenant_id, scope.user_id),
+            )
+            embedded_count += 1
+        except Exception as exc:
+            logger.debug("observation embedding backfill failed: %s", exc)
+    return embedded_count
+
+
+def _try_deserialize_vector(blob: Any, dimension: int) -> list[float] | None:
+    """Deserialize a packed embedding; ``None`` on corrupt/foreign blobs."""
+    try:
+        return deserialize_vector(bytes(blob), dimension)
+    except Exception:
+        return None
+
+
+def _observation_vectors(scope: UserScope) -> tuple[list[list[float]], str, int]:
+    """Current-provider embedding vectors for the scope's active observations.
+
+    Lazily backfills missing/stale embeddings (bounded per call). Returns
+    ``(vectors, provider, dimension)``; vectors is empty when the embedder
+    is unavailable or no observations exist.
+    """
+    try:
+        provider = resolve_provider()
+        embedder = get_embedder(provider)
+    except Exception as exc:
+        logger.debug("novelty scoring unavailable, embedder failed: %s", exc)
+        return [], "", 0
+    dimension = embedder.dimension
+    _backfill_observation_embeddings(scope, provider, dimension)
+    vectors: list[list[float]] = []
+    for row in _observation_embedding_rows(scope):
+        blob = row.get("embedding")
+        if blob is None:
+            continue
+        if row.get("embedding_provider") != provider or int(row.get("embedding_dimension") or 0) != dimension:
+            continue
+        vec = _try_deserialize_vector(blob, dimension)
+        if vec is not None:
+            vectors.append(vec)
+    return vectors, provider, dimension
+
+
+def _memory_embedding_map(
+    user_id: str,
+    tenant_id: str,
+    provider: str,
+    dimension: int,
+    memory_ids: list[str],
+) -> dict[str, list[float]]:
+    """Load stored embeddings for the given memory ids (provider + dim matched)."""
+    ids = list(dict.fromkeys(memory_ids))[:_MEMORY_EMBEDDING_LOOKUP_CAP]
+    if not ids:
+        return {}
+    rows = _fetch_all(
+        join_sql_parts(
+            "SELECT memory_id, vector, dimension FROM memory_embeddings "
+            "WHERE tenant_id = ? AND user_id = ? AND provider = ? AND memory_id IN (",
+            placeholders(len(ids)),
+            ")",
+        ),
+        (tenant_id, user_id, provider, *ids),
+    )
+    vectors: dict[str, list[float]] = {}
+    for row in rows:
+        if int(row.get("dimension") or 0) != dimension:
+            continue
+        vec = _try_deserialize_vector(row["vector"], dimension)
+        if vec is not None:
+            vectors[row["memory_id"]] = vec
+    return vectors
+
+
+def _novelty_scores(
+    rows: list[dict],
+    obs_vectors: list[list[float]],
+    mem_vectors: dict[str, list[float]],
+) -> list[float | None]:
+    """Distance-to-nearest-observation per memory row.
+
+    Novelty is ``1 - max cosine similarity`` against every active
+    observation embedding: 1.0 means nothing like it exists yet, 0.0 means
+    it restates known observations. ``None`` marks memories with no stored
+    embedding (unscored — they sort after scored rows).
+    """
+    scores: list[float | None] = []
+    for row in rows:
+        vec = mem_vectors.get(row["id"])
+        if vec is None or not obs_vectors:
+            scores.append(None if vec is None else 1.0)
+            continue
+        best = max((cosine_similarity(vec, obs) for obs in obs_vectors), default=0.0)
+        scores.append(max(0.0, min(1.0, 1.0 - best)))
+    return scores
+
+
+def _resolve_novelty_top_n(novelty_top_n: int | None) -> int | None:
+    """Top-N from the explicit arg, else ``FORESIGHT_CURATION_NOVELTY_TOP_N``."""
+    if novelty_top_n is not None:
+        return max(0, int(novelty_top_n)) or None
+    raw = os.environ.get(NOVELTY_TOP_N_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("invalid %s=%r — novelty selection disabled", NOVELTY_TOP_N_ENV, raw)
+        return None
+    return value if value > 0 else None
+
+
+def _apply_novelty_selection(
+    scope: UserScope, rows: list[dict], novelty_top_n: int | None
+) -> tuple[list[dict], dict[str, Any]]:
+    """Keep the top-N most novel rows; returns (rows, stats)."""
+    top_n = _resolve_novelty_top_n(novelty_top_n)
+    stats: dict[str, Any] = {"enabled": top_n is not None, "top_n": top_n}
+    if top_n is None or not rows:
+        stats.update({"scored": 0, "unscored": len(rows), "observation_embeddings": 0})
+        return rows, stats
+
+    obs_vectors, provider, dimension = _observation_vectors(scope)
+    stats["observation_embeddings"] = len(obs_vectors)
+    if not obs_vectors:
+        # No observations yet: everything is novel, recency order stands.
+        stats.update({"scored": 0, "unscored": len(rows)})
+        return rows[:top_n], stats
+
+    mem_vectors = _memory_embedding_map(
+        scope.user_id,
+        scope.tenant_id,
+        provider,
+        dimension,
+        [row["id"] for row in rows],
+    )
+    scores = _novelty_scores(rows, obs_vectors, mem_vectors)
+    scored = sum(1 for s in scores if s is not None)
+    stats.update({"scored": scored, "unscored": len(rows) - scored})
+
+    # Stable descending-novelty sort: unscored rows (None) keep recency
+    # order at the end rather than being treated as maximally novel.
+    order = sorted(
+        range(len(rows)),
+        key=lambda i: (scores[i] is None, -(scores[i] or 0.0), i),
+    )
+    selected = [rows[i] for i in order[:top_n]]
+    stats["selection"] = "novelty"
+    return selected, stats
+
+
+def _apply_rerank_gate(
+    rows: list[dict], candidates: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Drop candidates the reranker scores below ``gate_min_score()``.
+
+    Each candidate is scored by its ``observation_text`` against the
+    contents of its supporting memories — the cheap gate that keeps
+    low-evidence candidates out before downstream synthesis spends on them.
+    No-op (returns everything) when the reranker stage is inactive.
+    """
+    stats: dict[str, Any] = {"active": False, "gated": 0}
+    contents = {row["id"]: row.get("content") or "" for row in rows}
+    kept: list[dict[str, Any]] = []
+    gated = 0
+    threshold = gate_min_score()
+    for candidate in candidates:
+        docs = [contents[mid] for mid in candidate.get("supporting_memory_ids") or [] if contents.get(mid)][:8]
+        scores = rerank_scores(candidate["observation_text"], docs) if docs else None
+        if scores is None:
+            kept.append(candidate)
+            continue
+        stats["active"] = True
+        best = max(scores)
+        if best < threshold:
+            gated += 1
+            continue
+        kept.append(candidate)
+    stats["gated"] = gated
+    return kept, stats
+
+
 def _ns_clause(agent_id: str | None, project: str | None, prefix: str = "") -> tuple[str, list]:
     """Namespace filter: caller's lane plus the shared 'default' lane."""
     frag, params = "", []
@@ -373,7 +642,9 @@ def _upsert_observation(
             ),
         )
         row = _fetch_one("SELECT * FROM observations WHERE id = ?", (obs_id,))
-        return (_observation_row(row) if row else {"id": obs_id, **candidate}), True
+        obs = _observation_row(row) if row else {"id": obs_id, **candidate}
+        _store_observation_embedding(obs_id, user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"])
+        return obs, True
 
     memory_type = candidate.get("memory_type") or "semantic"
     current = existing
@@ -464,6 +735,10 @@ def _upsert_observation(
         )
         fresh = _observation_row(row) if row else None
         if written or fresh is None or fresh.get("status") == "archived":
+            if written:
+                _store_observation_embedding(
+                    current["id"], user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"]
+                )
             return (fresh or current), written
         if replaces and version_scanned and int(fresh.get("version") or 0) > base_version:
             # A newer scan replaced this row between the version check and the
@@ -482,6 +757,7 @@ def curate_observations(
     *,
     category: str | None = None,
     limit: int = 200,
+    novelty_top_n: int | None = None,
 ) -> dict[str, Any]:
     """Scan recent memories and upsert evidence-linked observations.
 
@@ -489,6 +765,13 @@ def curate_observations(
     recent latest-truth memories (optionally narrowed to one category),
     detects recurring patterns, and refines existing observations rather
     than overwriting them.
+
+    Surprise-first selection (FOR-42): when ``novelty_top_n`` is set — or
+    ``FORESIGHT_CURATION_NOVELTY_TOP_N`` is configured — only the top-N
+    memories by embedding distance to the nearest existing observation are
+    scanned, instead of the most recent ``limit``. Candidates then pass a
+    reranker gate (FOR-43) before upsert when ``FORESIGHT_RERANK_ENABLED``
+    is on.
     """
     user_id = scope.user_id
     tenant_id = scope.tenant_id
@@ -508,8 +791,20 @@ def curate_observations(
     sql += " ORDER BY created_at DESC LIMIT ?"
     params.append(max(1, int(limit)))
 
-    rows = _fetch_all(sql, params)
+    scanned = _fetch_all(sql, params)
+    try:
+        rows, novelty_stats = _apply_novelty_selection(scope, scanned, novelty_top_n)
+    except Exception:
+        # Novelty scoring is best-effort: a missing embedding store or
+        # unmigrated observations columns must never break curation.
+        logger.debug("novelty selection failed; falling back to recency", exc_info=True)
+        rows, novelty_stats = scanned, {"enabled": False, "top_n": None, "scored": 0, "unscored": len(scanned)}
     candidates = _detect_candidates(rows)
+    try:
+        candidates, rerank_stats = _apply_rerank_gate(rows, candidates)
+    except Exception:
+        logger.debug("rerank gate failed; keeping all candidates", exc_info=True)
+        rerank_stats = {"active": False, "gated": 0}
 
     created = refined = skipped = 0
     observations: list[dict[str, Any]] = []
@@ -535,15 +830,40 @@ def curate_observations(
         else:
             refined += 1
 
+    latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    selection = "novelty" if novelty_stats.get("enabled") else "recency"
+    _record_curation_telemetry(
+        selection,
+        {
+            "memories_scanned": len(scanned),
+            "candidates": len(candidates),
+            "rerank_gated": rerank_stats["gated"],
+            "observations_created": created,
+            "observations_refined": refined,
+            "latency_ms": latency_ms,
+        },
+    )
+
     return {
-        "memories_scanned": len(rows),
+        "memories_scanned": len(scanned),
+        "memories_selected": len(rows),
         "candidates": len(candidates),
         "observations_created": created,
         "observations_refined": refined,
         "observations_skipped": skipped,
         "observations": observations,
-        "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+        "novelty": novelty_stats,
+        "rerank": rerank_stats,
+        "latency_ms": latency_ms,
     }
+
+
+def _record_curation_telemetry(selection: str, metrics: dict[str, Any]) -> None:
+    """Best-effort consolidation metrics (FOR-45); never breaks curation."""
+    try:
+        get_telemetry_store().record_curation(selection=selection, metrics=metrics)
+    except Exception:
+        logger.debug("curation telemetry record failed (non-fatal)", exc_info=True)
 
 
 def _recency_factor(last_refined_at: str | None, now: datetime) -> float:

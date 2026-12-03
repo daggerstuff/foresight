@@ -143,6 +143,11 @@ see-everything behavior. Context blocks also accept `visibility`
 | `FORESIGHT_LLM_PROVIDER`   | `anthropic`                | LLM extraction provider (`anthropic`, `openai`)     |
 | `FORESIGHT_RATE_LIMIT`     | `60`                       | Max tool calls per minute per tenant                |
 | `FORESIGHT_RAW_RETENTION`  | `0`                        | Persist raw events for `reprocess_raw_events`      |
+| `FORESIGHT_CURATION_NOVELTY_TOP_N` | _Unset_            | Keep only the top-N most novel memories per curation pass |
+| `FORESIGHT_CURATION_INTERVAL_SECONDS` | `0` (disabled) | Seconds between scheduled curation sweeps          |
+| `FORESIGHT_CURATION_OFFPEAK` | _Unset_                 | `HH:MM-HH:MM` UTC window for scheduled run creation |
+| `FORESIGHT_CURATION_STALE_SECONDS` | `21600`          | Requeue cutoff for curation runs with no live worker |
+| `FORESIGHT_RERANK_GATE_MIN_SCORE` | `0.0`             | Min normalized relevance `[0,1]` for gated curation candidates |
 
 ---
 

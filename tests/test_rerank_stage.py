@@ -203,6 +203,20 @@ class TestRerankGate:
         monkeypatch.setattr(reranker_module, "_fastembed_rerank_available", lambda: False)
         assert reranker_module.rerank_active() is False
 
+    def test_rerank_scores_normalizes_logits_to_probabilities(self, monkeypatch):
+        # Cross-encoder logits are unbounded and often negative; gate
+        # callers threshold on the [0, 1] probability scale instead.
+        fake = FakeReranker(scores={"rel": 0.0}, default=PENALTY_SCORE)
+        monkeypatch.setattr(reranker_module, "get_reranker", lambda: fake)
+        scores = reranker_module.rerank_scores("q", ["rel", "irr"])
+        assert scores == pytest.approx([0.5, reranker_module._sigmoid(PENALTY_SCORE)])
+        assert scores is not None
+        assert all(0.0 <= s <= 1.0 for s in scores)
+
+    def test_rerank_scores_none_when_reranker_unavailable(self, monkeypatch):
+        monkeypatch.setattr(reranker_module, "get_reranker", lambda: None)
+        assert reranker_module.rerank_scores("q", ["d"]) is None
+
 
 # =============================================================================
 # FastEmbedReranker against a stubbed fastembed package

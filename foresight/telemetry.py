@@ -76,6 +76,15 @@ class TelemetryData:
     plugin_event_counts: dict[str, int] = field(default_factory=dict)
     plugin_event_counts_by_tenant: dict[str, dict[str, int]] = field(default_factory=dict)
     plugin_events_recent: list[dict[str, Any]] = field(default_factory=list)
+    # FOR-45 consolidation cost/yield: per-selection-mode aggregates plus a
+    # bounded ring of recent runs so before/after (recency vs novelty) can
+    # be compared.
+    curation_runs: int = 0
+    curation_by_selection: dict[str, dict[str, Any]] = field(default_factory=dict)
+    curation_recent: list[dict[str, Any]] = field(default_factory=list)
+
+
+MAX_RECENT_CURATION_RUNS = 50
 
 
 class TelemetryStore:
@@ -112,6 +121,9 @@ class TelemetryStore:
                         plugin_event_counts=raw.get("plugin_event_counts", {}),
                         plugin_event_counts_by_tenant=raw.get("plugin_event_counts_by_tenant", {}),
                         plugin_events_recent=raw.get("plugin_events_recent", []),
+                        curation_runs=raw.get("curation_runs", 0),
+                        curation_by_selection=raw.get("curation_by_selection", {}),
+                        curation_recent=raw.get("curation_recent", []),
                     )
         except Exception as e:
             logger.warning("Failed to load telemetry file: %s", e)
@@ -187,6 +199,63 @@ class TelemetryStore:
                 self._data.reflect_cache_misses += 1
             self._save_locked()
         self.record_injection(surface="reflect", injected_chars=answer_chars, latency_ms=latency_ms)
+
+    def record_curation(self, *, selection: str = "recency", metrics: dict[str, Any] | None = None) -> None:
+        """Record one consolidation pass for cost/yield tracking (FOR-45).
+
+        ``selection`` is ``"novelty"`` or ``"recency"`` so aggregates can be
+        compared before/after surprise-first selection shipped. ``metrics``
+        carries ``memories_scanned``, ``candidates``, ``rerank_gated``,
+        ``observations_created``, ``observations_refined``, ``llm_calls`` and
+        ``latency_ms``; missing keys count as zero.
+        """
+        selection = (selection or "recency").strip().lower()
+        if selection not in ("novelty", "recency"):
+            selection = "recency"
+        m = metrics or {}
+        entry: dict[str, Any] = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "selection": selection,
+            "memories_scanned": int(m.get("memories_scanned") or 0),
+            "candidates": int(m.get("candidates") or 0),
+            "rerank_gated": int(m.get("rerank_gated") or 0),
+            "observations_created": int(m.get("observations_created") or 0),
+            "observations_refined": int(m.get("observations_refined") or 0),
+            "llm_calls": int(m.get("llm_calls") or 0),
+            "latency_ms": round(float(m.get("latency_ms") or 0.0), 2),
+        }
+        with self._lock:
+            self._data.last_updated = entry["ts"]
+            self._data.curation_runs += 1
+            agg = self._data.curation_by_selection.setdefault(
+                selection,
+                {
+                    "runs": 0,
+                    "memories_scanned": 0,
+                    "candidates": 0,
+                    "rerank_gated": 0,
+                    "observations_created": 0,
+                    "observations_refined": 0,
+                    "llm_calls": 0,
+                    "latency_ms": 0.0,
+                },
+            )
+            agg["runs"] += 1
+            for key in (
+                "memories_scanned",
+                "candidates",
+                "rerank_gated",
+                "observations_created",
+                "observations_refined",
+                "llm_calls",
+            ):
+                agg[key] += entry[key]
+            agg["latency_ms"] = round(agg["latency_ms"] + entry["latency_ms"], 2)
+            recent = self._data.curation_recent
+            recent.append(entry)
+            if len(recent) > MAX_RECENT_CURATION_RUNS:
+                del recent[: len(recent) - MAX_RECENT_CURATION_RUNS]
+            self._save_locked()
 
     def record_gating(
         self,
@@ -359,7 +428,32 @@ class TelemetryStore:
                 "reflect_cache_hits": self._data.reflect_cache_hits,
                 "reflect_cache_misses": self._data.reflect_cache_misses,
                 "plugin_events": self._plugin_event_view_locked(tenant_id),
+                "curation": self._curation_summary_locked(),
             }
+
+    def _curation_summary_locked(self) -> dict[str, Any]:
+        """Aggregate curation cost/yield per selection mode (caller holds lock)."""
+        modes: dict[str, Any] = {}
+        for selection, agg in self._data.curation_by_selection.items():
+            runs = max(1, agg["runs"])
+            yield_rate = round((agg["observations_created"] + agg["observations_refined"]) / runs, 3)
+            modes[selection] = {
+                "runs": agg["runs"],
+                "memories_scanned": agg["memories_scanned"],
+                "candidates": agg["candidates"],
+                "rerank_gated": agg["rerank_gated"],
+                "observations_created": agg["observations_created"],
+                "observations_refined": agg["observations_refined"],
+                "llm_calls": agg["llm_calls"],
+                "llm_calls_per_run": round(agg["llm_calls"] / runs, 3),
+                "observations_per_run": yield_rate,
+                "avg_latency_ms": round(agg["latency_ms"] / runs, 2),
+            }
+        return {
+            "total_runs": self._data.curation_runs,
+            "by_selection": modes,
+            "recent": list(self._data.curation_recent[-10:]),
+        }
 
 
 class _TelemetryStoreSingleton:
