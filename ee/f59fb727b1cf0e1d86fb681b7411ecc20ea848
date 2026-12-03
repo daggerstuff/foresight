@@ -9,6 +9,11 @@ foresight/telemetry.py
   s_f01c6f9d11db94::t_e27971c00cde2e 216
 tests/test_observations.py
   s_f01c6f9d11db94::t_e27971c00cde2e 24,28-41,616,620-622,624,630,635,673-676,682-686,692,695-697,699-702
+  s_f01c6f9d11db94::t_690d12e17b6e63 648
+  s_f01c6f9d11db94::t_e35892e24db64d 661
+  s_f01c6f9d11db94::t_e5d972382c6c0b 649
+  s_f01c6f9d11db94::t_b89c8adbf64cc5 633
+  s_f01c6f9d11db94::t_473f56673d25aa 655
 foresight/reflection_engine.py
   s_f01c6f9d11db94::t_e27971c00cde2e 408
 foresight/server.py
