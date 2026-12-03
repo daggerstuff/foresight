@@ -2701,6 +2701,7 @@ def _handle_memory_store(uid: str, tenant_id: str, options: MemoryAction) -> str
                 "memory_id": memory.id,
                 "gate": gate_result.decision,
                 "reason": gate_result.reason,
+                "content": content,
                 "candidates": candidates,
             }
         )
@@ -5145,7 +5146,9 @@ def capture_in_flight_memory(
             in the tool schema.
 
     Returns:
-        Confirmation string naming the stored memory.
+        JSON ack distinguishing ``stored`` / ``duplicate`` / ``error``. The
+        resolved ``user_id`` and ``tenant_id`` are always echoed so callers
+        can verify which identity lane the memory landed in (FOR-95).
     """
     content = params.content
     category = params.category
@@ -5159,6 +5162,7 @@ def capture_in_flight_memory(
     action = MemoryAction(
         action="store",
         content=content.strip(),
+        response_format="json",
         options=MemoryOptions(
             category=category,
             scope=scope,
@@ -5168,17 +5172,59 @@ def capture_in_flight_memory(
         ),
     )
     res = _handle_memory_store(uid, tenant_id, action)
-    if category == "preference":
-        with contextlib.suppress(Exception):
-            agent = get_context_block_agent(uid, tenant_id)
-            agent.state.append_to_block("user_preferences", content.strip())
-            agent._persist_block("user_preferences")
-    elif category in ("pending", "pending_item"):
-        with contextlib.suppress(Exception):
-            agent = get_context_block_agent(uid, tenant_id)
-            agent.state.append_to_block("pending_items", content.strip())
-            agent._persist_block("pending_items")
-    return f"Stored in-flight memory: {res}"
+    try:
+        payload = json.loads(res)
+    except (TypeError, ValueError):
+        payload = {"error": res}
+    status = payload.get("status")
+
+    if status in ("stored", "duplicate"):
+        block_label = None
+        if category == "preference":
+            block_label = "user_preferences"
+        elif category in ("pending", "pending_item"):
+            block_label = "pending_items"
+        if block_label is not None:
+            with contextlib.suppress(Exception):
+                agent = get_context_block_agent(uid, tenant_id)
+                if agent.state.append_to_block(block_label, content.strip()):
+                    agent._persist_block(block_label)
+    if status == "stored":
+        return json.dumps(
+            {
+                "ok": True,
+                "status": "stored",
+                "action": "capture_in_flight",
+                "memory_id": payload.get("memory_id"),
+                "gate": payload.get("gate"),
+                "reason": payload.get("reason"),
+                "content": payload.get("content"),
+                "user_id": uid,
+                "tenant_id": tenant_id,
+                "candidates": payload.get("candidates", []),
+            }
+        )
+    if status == "duplicate":
+        return json.dumps(
+            {
+                "ok": True,
+                "status": "duplicate",
+                "action": "capture_in_flight",
+                "message": payload.get("message"),
+                "user_id": uid,
+                "tenant_id": tenant_id,
+            }
+        )
+    return json.dumps(
+        {
+            "ok": False,
+            "status": "error",
+            "action": "capture_in_flight",
+            "error": payload.get("error") or payload.get("message") or res,
+            "user_id": uid,
+            "tenant_id": tenant_id,
+        }
+    )
 
 
 # =============================================================================

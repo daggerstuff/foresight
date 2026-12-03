@@ -20,7 +20,11 @@ import foresight.server as server_module
 import foresight.subconscious as subconscious_module
 from foresight.block_registry import MemoryBlockSchema
 from foresight.connection_pool import reset_pool
-from foresight.context_blocks import register_context_block_schema
+from foresight.context_blocks import (
+    clear_context_block,
+    get_context_block,
+    register_context_block_schema,
+)
 from foresight.document_layer import content_hash
 from foresight.entity_extractor import reset_entity_extractor
 from foresight.graph_store import GraphStore, reset_graph_store
@@ -31,6 +35,7 @@ from foresight.server import (
     DEFAULT_CASCADE_LIMIT,
     AnalysisAction,
     AnalyzeMemoriesParams,
+    CaptureInFlightMemoryParams,
     ContextBlockAction,
     CurationRunAction,
     GetRelevantMemoriesParams,
@@ -59,6 +64,7 @@ from foresight.server import (
     _resume_pending_curation_runs,
     _score_memory_relevance,
     analyze_memories,
+    capture_in_flight_memory,
     get_backend,
     get_db_connection,
     get_relevant_memories,
@@ -77,7 +83,12 @@ from foresight.server import (
     store_memory,
 )
 from foresight.subconscious import ContextBlockAgent
-from foresight.tenant_context import reset_tenant_context, set_current_account_id, set_current_user_id
+from foresight.tenant_context import (
+    get_current_account_id,
+    reset_tenant_context,
+    set_current_account_id,
+    set_current_user_id,
+)
 from foresight_cli.cli import _decode_tool_result
 
 # _score_memory_relevance sums normalized overlap, importance and decay; a
@@ -2560,3 +2571,73 @@ def test_link_memories_leaves_retirement_alone_when_the_source_is_gone(monkeypat
 
     assert payload["id"] == "rel-2"
     assert retired == []
+
+
+def test_capture_in_flight_memory_large_payload_stored_and_retrievable():
+    """FOR-95: a passive-gated (large) capture must ack ``stored`` and the
+    returned memory_id must resolve via search_memories and temporal query
+    for the same identity lane."""
+    content = "for95_large_blob " + ("lorem ipsum dolor sit amet " * 60)
+    ack = json.loads(
+        capture_in_flight_memory(
+            CaptureInFlightMemoryParams(content=content, category="decision", user_id="_test_user_")
+        )
+    )
+    assert ack["ok"] is True
+    assert ack["status"] == "stored"
+    assert ack["gate"] == "passive"
+    assert ack["user_id"] == "_test_user_"
+    assert ack["content"] == content.strip()
+    memory_id = ack["memory_id"]
+    assert memory_id
+
+    found = search_memories(SearchMemoriesParams(memory_id=memory_id, user_id="_test_user_"))
+    assert memory_id in found
+
+    temporal = json.loads(
+        query_memories_temporal(QueryMemoriesTemporalParams(window="today", user_id="_test_user_", limit=50))
+    )
+    assert any(m["memory_id"] == memory_id for m in temporal)
+
+
+def test_capture_in_flight_memory_error_is_not_reported_as_stored():
+    """FOR-95: a failed store must return an explicit error status, never a
+    'Stored memory' success string."""
+    ack = json.loads(capture_in_flight_memory(CaptureInFlightMemoryParams(content="   ", user_id="_test_user_")))
+    assert ack["ok"] is False
+    assert ack["status"] == "error"
+    assert ack["error"]
+
+
+def test_capture_in_flight_memory_duplicate_reports_duplicate_status():
+    """FOR-95: a deduplicated capture reports ``duplicate``, not a fresh
+    'stored' id the caller could mistake for a new memory."""
+    marker = hashlib.md5(b"for95_dup", usedforsecurity=False).hexdigest()[:8]
+    content = f"for95 duplicate payload {marker} " + ("padding " * 80)
+    first = json.loads(capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, user_id="_test_user_")))
+    assert first["status"] == "stored"
+    second = json.loads(capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, user_id="_test_user_")))
+    assert second["ok"] is True
+    assert second["status"] == "duplicate"
+    assert "memory_id" not in second
+
+
+def test_capture_in_flight_memory_duplicate_restores_evicted_block_entry():
+    """FOR-95: a duplicate capture must re-add the item to the context block
+    when the block lost it (evicted or cleared), not silently skip the block."""
+    user = "_test_user_dup_block"
+    content = "for95 duplicate block payload " + ("refill words " * 40)
+    first = json.loads(
+        capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, category="preference", user_id=user))
+    )
+    assert first["status"] == "stored"
+    assert content.strip() in (get_context_block("user_preferences", user, get_current_account_id()) or "")
+
+    clear_context_block("user_preferences", user, get_current_account_id())
+    assert content.strip() not in (get_context_block("user_preferences", user, get_current_account_id()) or "")
+
+    second = json.loads(
+        capture_in_flight_memory(CaptureInFlightMemoryParams(content=content, category="preference", user_id=user))
+    )
+    assert second["status"] == "duplicate"
+    assert content.strip() in (get_context_block("user_preferences", user, get_current_account_id()) or "")
