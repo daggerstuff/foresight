@@ -14,5 +14,12 @@
   },
   "peerDependencies": {
     "mastracode": "*"
+  },
+  "pnpm": {
+    "overrides": {
+      "undici": "^6.29.1",
+      "cross-spawn": "^7.1.0",
+      "@fastify/busboy": "^3.2.1"
+    }
   }
 }

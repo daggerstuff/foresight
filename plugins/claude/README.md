@@ -13,8 +13,9 @@ transcripts on stop/compact, and teaches Claude the Foresight skill.
 | `hooks/hooks.json` | UserPromptSubmit / PreCompact / PostCompact / Stop / SessionEnd hooks |
 | `hooks/foresight_hook.py` | Hook implementation (context injection + transcript capture) |
 | `skills/foresight/SKILL.md` | Teaches Claude every Foresight MCP tool and best practices |
-| `install.sh` | One-shot installer for Claude Code **and** Claude Desktop |
+| `install.sh` | One-shot installer/uninstaller for Claude Code **and** Claude Desktop |
 | `install_support.py` | Config-writing helpers invoked by `install.sh` |
+| `SAMPLE-SESSION.md` | Scripted session showing the `[FORESIGHT]` recall/capture/status markers |
 
 ## Quick install
 
@@ -41,6 +42,8 @@ bash plugins/claude/install.sh --desktop       # Claude Desktop only
 bash plugins/claude/install.sh --stdio         # Desktop via stdio (foresight-server)
 bash plugins/claude/install.sh --url http://host:8764/mcp
 bash plugins/claude/install.sh --dry-run       # preview changes
+bash plugins/claude/install.sh --uninstall     # remove everything the installer added
+bash plugins/claude/install.sh --uninstall --dry-run   # preview the removal
 ```
 
 Environment overrides: `FORESIGHT_MCP_URL`, `FORESIGHT_API_KEY`,
@@ -101,6 +104,36 @@ system instead of the script:
 ```
 
 or add the directory to `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`.
+
+## Status / doctor
+
+The hook doubles as a diagnostic command (never wired into an event, safe to
+run any time):
+
+```bash
+python3 ~/.claude/hooks/foresight_hook.py status   # one-line server health
+python3 ~/.claude/hooks/foresight_hook.py doctor   # config + health detail
+```
+
+```
+[FORESIGHT] status: ok (uptime=331960s, memories=1281)
+```
+
+Both exit 0 even when the server is down — see `SAMPLE-SESSION.md` for the
+full marker walkthrough.
+
+## Uninstall
+
+```bash
+bash plugins/claude/install.sh --uninstall            # both clients
+bash plugins/claude/install.sh --uninstall --claude-code
+```
+
+This removes the hook files, the skill, the `foresight` MCP server entries,
+and the hook registrations. It deliberately leaves
+`~/.config/foresight/credentials.env` and any `FORESIGHT_*` keys in
+`settings.json` `env` in place — they may be shared with other Foresight
+plugins; delete them by hand if nothing else uses them.
 
 ## Notes
 

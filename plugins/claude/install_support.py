@@ -123,11 +123,85 @@ def merge_desktop():
     p.write_text(json.dumps(data, indent=2) + "\n")
 
 
+def _drop_foresight_mcp(data):
+    mcp = data.get("mcpServers")
+    if isinstance(mcp, dict) and "foresight" in mcp:
+        del mcp["foresight"]
+        if not mcp:
+            data.pop("mcpServers", None)
+        return True
+    return False
+
+
+def _is_foresight_hook(command):
+    return HOOK_NAME in command or LEGACY_HOOK_NAME in command
+
+
+def _filter_hook_entry(entry):
+    """Return the entry without foresight hooks, or None when nothing remains."""
+    if not isinstance(entry, dict):
+        return entry
+    inner = entry.get("hooks")
+    if not isinstance(inner, list):
+        return entry
+    filtered = [h for h in inner if not (isinstance(h, dict) and _is_foresight_hook(str(h.get("command", ""))))]
+    if len(filtered) == len(inner):
+        return entry
+    return {**entry, "hooks": filtered} if filtered else None
+
+
+def _drop_foresight_hooks(data):
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    changed = False
+    for event in list(hooks):
+        entries = hooks.get(event)
+        if not isinstance(entries, list):
+            continue
+        kept = [_filter_hook_entry(entry) for entry in entries]
+        kept = [entry for entry in kept if entry is not None]
+        if len(kept) != len(entries):
+            changed = True
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+            changed = True
+    if not hooks:
+        data.pop("hooks", None)
+    return changed
+
+
+def unmerge_claude_json():
+    p = pathlib.Path(os.environ["CLAUDE_JSON"])
+    data = _load(p)
+    if _drop_foresight_mcp(data):
+        p.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def unmerge_settings():
+    p = pathlib.Path(os.environ["SETTINGS"])
+    data = _load(p)
+    if _drop_foresight_hooks(data):
+        p.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def unmerge_desktop():
+    p = pathlib.Path(os.environ["DESKTOP_CONFIG"])
+    data = _load(p)
+    if _drop_foresight_mcp(data):
+        p.write_text(json.dumps(data, indent=2) + "\n")
+
+
 COMMANDS = {
     "credentials": write_credentials,
     "claude-json": merge_claude_json,
     "settings": merge_settings,
     "desktop": merge_desktop,
+    "unmerge-claude-json": unmerge_claude_json,
+    "unmerge-settings": unmerge_settings,
+    "unmerge-desktop": unmerge_desktop,
 }
 
 

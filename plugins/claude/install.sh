@@ -10,6 +10,8 @@
 #   bash plugins/claude/install.sh --api-key KEY   # Bearer token for remote/authenticated servers
 #   bash plugins/claude/install.sh --identity ID   # memory lane, e.g. "alice" or "alice@acme" (default: $USER)
 #   bash plugins/claude/install.sh --dry-run       # show what would change
+#   bash plugins/claude/install.sh --uninstall     # remove everything install.sh added
+#   bash plugins/claude/install.sh --uninstall --dry-run   # preview the removal
 #
 # Env equivalents: FORESIGHT_MCP_URL, FORESIGHT_API_KEY, FORESIGHT_IDENTITY.
 # Credentials are stored in ~/.config/foresight/credentials.env (chmod 600)
@@ -21,14 +23,23 @@
 set -euo pipefail
 
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FORESIGHT_URL="${FORESIGHT_MCP_URL:-http://127.0.0.1:8764}"
-MCP_URL="${FORESIGHT_URL%/}/mcp"
-HEALTH_URL="${FORESIGHT_URL%/}/health"
+
+# FORESIGHT_MCP_URL may already carry the /mcp suffix (the hooks' convention);
+# normalize to the REST base first so MCP_URL never becomes /mcp/mcp.
+_foresight_base() {
+  local url="${1%/}"
+  case "$url" in */mcp) url="${url%/mcp}" ;; esac
+  printf '%s' "$url"
+}
+FORESIGHT_URL="$(_foresight_base "${FORESIGHT_MCP_URL:-http://127.0.0.1:8764}")"
+MCP_URL="${FORESIGHT_URL}/mcp"
+HEALTH_URL="${FORESIGHT_URL}/health"
 
 DO_CLAUDE_CODE=0
 DO_DESKTOP=0
 DESKTOP_STDIO=0
 DRY_RUN=0
+UNINSTALL=0
 API_KEY="${FORESIGHT_API_KEY:-}"
 IDENTITY="${FORESIGHT_IDENTITY:-${FORESIGHT_USER_ID:-${USER:-}}}"
 
@@ -38,6 +49,7 @@ while [ $# -gt 0 ]; do
     --desktop)     DO_DESKTOP=1 ;;
     --stdio)       DO_DESKTOP=1; DESKTOP_STDIO=1 ;;
     --dry-run)     DRY_RUN=1 ;;
+    --uninstall)   UNINSTALL=1 ;;
     --api-key)     shift; API_KEY="${1:?--api-key requires a value}" ;;
     --api-key=*)   API_KEY="${1#--api-key=}" ;;
     --identity)    shift; IDENTITY="${1:?--identity requires a value}" ;;
@@ -45,10 +57,10 @@ while [ $# -gt 0 ]; do
     --url)
       shift
       [ $# -gt 0 ] || { echo "--url requires a value" >&2; exit 2; }
-      MCP_URL="$1"; FORESIGHT_URL="${MCP_URL%/mcp}"; HEALTH_URL="${FORESIGHT_URL%/}/health" ;;
-    --url=*)       MCP_URL="${1#--url=}"; FORESIGHT_URL="${MCP_URL%/mcp}"; HEALTH_URL="${FORESIGHT_URL%/}/health" ;;
+      FORESIGHT_URL="$(_foresight_base "$1")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
+    --url=*)       FORESIGHT_URL="$(_foresight_base "${1#--url=}")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
     -h|--help)
-      sed -n '2,12p' "$0"; exit 0 ;;
+      sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -79,7 +91,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; 
 
 # ── Health check ─────────────────────────────────────────────────────────────
 
-if [ "$DESKTOP_STDIO" -eq 0 ] || [ "$DO_CLAUDE_CODE" -eq 1 ]; then
+if [ "$UNINSTALL" -eq 0 ] && { [ "$DESKTOP_STDIO" -eq 0 ] || [ "$DO_CLAUDE_CODE" -eq 1 ]; }; then
   if command -v curl >/dev/null 2>&1 && curl -sf -m 3 "$HEALTH_URL" >/dev/null 2>&1; then
     _ok "Foresight server reachable at ${MCP_URL}"
   else
@@ -92,6 +104,7 @@ fi
 # ── Credentials ──────────────────────────────────────────────────────────────
 
 REMOTE_HOST=0
+if [ "$UNINSTALL" -eq 0 ]; then
 case "$FORESIGHT_URL" in
   http://127.0.0.1*|http://localhost*|https://127.0.0.1*|https://localhost*) ;;
   *) REMOTE_HOST=1 ;;
@@ -101,11 +114,13 @@ if [ "$REMOTE_HOST" -eq 1 ] && [ -z "$API_KEY" ]; then
   _warn "Remote endpoint detected but no API key — the server will likely reject requests."
   _info "Re-run with:  --api-key <key>   (provision via: foresight user create)"
 fi
+fi
 
 # ~/.config/foresight/credentials.env — read by foresight_hook.py (chmod 600).
+# Uninstall leaves it in place: it may be shared with other Foresight plugins.
 CREDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/foresight"
 CREDS_FILE="$CREDS_DIR/credentials.env"
-if [ -n "$API_KEY" ] || [ -n "$IDENTITY" ]; then
+if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ]; }; then
   if [ "$DRY_RUN" -eq 1 ]; then
     printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY)\n" "$CREDS_FILE"
   else
@@ -151,6 +166,34 @@ if [ "$DO_CLAUDE_CODE" -eq 1 ]; then
       fi
     fi
 
+    if [ "$UNINSTALL" -eq 1 ]; then
+      for f in "$HOOK_DEST" "$SDK_DEST" "$LEGACY_HOOK_DEST" "$SKILL_DEST_DIR/SKILL.md"; do
+        if [ -e "$f" ] || [ -L "$f" ]; then
+          run rm -f "$f"
+        fi
+      done
+      if [ "$DRY_RUN" -eq 0 ]; then
+        rmdir "$SKILL_DEST_DIR" 2>/dev/null || true
+      fi
+      _ok "Removed hook + foresight skill"
+
+      CLAUDE_JSON="$HOME/.claude.json"
+      if [ "$DRY_RUN" -eq 1 ]; then
+        printf "  [dry-run] remove mcpServers.foresight from %s\n" "$CLAUDE_JSON"
+      else
+        CLAUDE_JSON="$CLAUDE_JSON" python3 "$PLUGIN_DIR/install_support.py" unmerge-claude-json
+        _ok "Removed foresight MCP server from ~/.claude.json"
+      fi
+
+      SETTINGS="$CLAUDE_DIR/settings.json"
+      if [ "$DRY_RUN" -eq 1 ]; then
+        printf "  [dry-run] remove foresight hooks from %s\n" "$SETTINGS"
+      else
+        SETTINGS="$SETTINGS" python3 "$PLUGIN_DIR/install_support.py" unmerge-settings
+        _ok "Removed foresight hooks from ~/.claude/settings.json"
+      fi
+      _info "Left ~/.config/foresight/credentials.env and settings.json env keys in place (may be shared)."
+    else
     if [ "$DRY_RUN" -eq 1 ]; then
       printf "  [dry-run] cp %s %s\n" "$HOOK_SRC" "$HOOK_DEST"
       if [ -f "$SDK_SRC" ]; then
@@ -201,6 +244,7 @@ if [ "$DO_CLAUDE_CODE" -eq 1 ]; then
       SETTINGS="$SETTINGS" HOOK_CMD="$HOOK_CMD" API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" settings
       _ok "Registered foresight hooks in ~/.claude/settings.json"
     fi
+    fi
   fi
 fi
 
@@ -219,6 +263,14 @@ if [ "$DO_DESKTOP" -eq 1 ]; then
   if [ ! -d "$(dirname "$DESKTOP_CONFIG")" ]; then
     _info "Claude Desktop config dir not found ($(dirname "$DESKTOP_CONFIG")) — skipping"
     _info "If you use Claude Desktop, create the dir and re-run with --desktop"
+  elif [ "$UNINSTALL" -eq 1 ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      printf "  [dry-run] remove mcpServers.foresight from %s\n" "$DESKTOP_CONFIG"
+    else
+      DESKTOP_CONFIG="$DESKTOP_CONFIG" python3 "$PLUGIN_DIR/install_support.py" unmerge-desktop
+      _ok "Removed foresight MCP server from Claude Desktop config"
+      _info "Restart Claude Desktop for the change to take effect."
+    fi
   else
     if [ "$DRY_RUN" -eq 1 ]; then
       printf "  [dry-run] merge mcpServers.foresight into %s\n" "$DESKTOP_CONFIG"
@@ -236,10 +288,16 @@ fi
 
 # ── Plugin marketplace option ────────────────────────────────────────────────
 
+if [ "$UNINSTALL" -eq 0 ]; then
 echo
 _info "This directory is also a valid Claude Code plugin:"
 _info "  /plugin marketplace add ${PLUGIN_DIR%/}  then  /plugin install foresight@foresight"
 _info "(or point CLAUDE_CODE_PLUGIN_DIRS at ${PLUGIN_DIR%/})"
+fi
 
 echo
-_ok "Done. Foresight memory is wired into your Claude clients."
+if [ "$UNINSTALL" -eq 1 ]; then
+  _ok "Done. Foresight was uninstalled from your Claude clients."
+else
+  _ok "Done. Foresight memory is wired into your Claude clients."
+fi

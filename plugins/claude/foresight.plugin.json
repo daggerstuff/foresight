@@ -85,6 +85,11 @@
       "type": "docs",
       "path": "CONNECTOR.md",
       "description": "claude.ai web/mobile custom-connector instructions (MCP-only fallback)"
+    },
+    {
+      "type": "docs",
+      "path": "SAMPLE-SESSION.md",
+      "description": "Sample session showing the [FORESIGHT] recall/capture/status markers"
     }
   ],
   "credentials": {
@@ -96,7 +101,8 @@
     "dryRunFlag": "--dry-run"
   },
   "uninstall": {
-    "notes": "Re-run install.sh paths in reverse or remove the merged entries from ~/.claude.json, ~/.claude/settings.json, and claude_desktop_config.json; see README.md."
+    "command": "bash install.sh --uninstall",
+    "notes": "Reverses install.sh: removes the hook, skill, and MCP/hook config entries. Leaves ~/.config/foresight/credentials.env and settings.json env keys in place since they may be shared with other Foresight plugins."
   },
   "keywords": ["memory", "mcp", "context", "persistence"]
 }
