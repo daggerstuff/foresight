@@ -264,9 +264,9 @@ def _cache_append(entry):
                         continue
                     try:
                         cached = json.loads(line)
-                    except Exception:
-                        continue
-                    if now - float(cached.get("ts") or 0) < 72 * 3600:
+                    except (ValueError, TypeError):
+                        cached = None
+                    if cached is not None and now - float(cached.get("ts") or 0) < 72 * 3600:
                         entries.append(cached)
         except Exception:
             entries = []
@@ -483,8 +483,8 @@ def _transcript_tail(payload, n_lines=TRANSCRIPT_TAIL_LINES):
     for line in lines[-n_lines:]:
         try:
             obj = json.loads(line)
-        except Exception:
-            continue
+        except (ValueError, TypeError):
+            obj = None
         if not isinstance(obj, dict):
             continue
         # Gemini/Antigravity transcripts are not Claude-shaped; harvest text
@@ -640,7 +640,8 @@ def _read_hook_input(stdin_text):
     text_in = stdin_text or ""
     if stdin_text is None:
         with suppress(Exception):
-            text_in = sys.stdin.read()
+            if not sys.stdin.isatty():
+                text_in = sys.stdin.read()
     if not text_in.strip():
         return {}
     try:

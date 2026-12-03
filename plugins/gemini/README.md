@@ -40,7 +40,7 @@ bash plugins/gemini/install.sh --uninstall     # remove everything added
 ```
 
 Environment overrides: `FORESIGHT_MCP_URL`, `FORESIGHT_API_KEY`,
-`FORESIGHT_IDENTITY`. `GEMINI_CLI_HOME` overrides `~/.gemini` (useful for
+`FORESIGHT_IDENTITY`. `GEMINI_CLI_HOME` is the parent of `.gemini` (useful for
 testing).
 
 ## What gets installed

@@ -97,7 +97,8 @@ fi
 
 # ── Shared hook install (~/.gemini/foresight/) ────────────────────────────────
 
-GEMINI_HOME="${GEMINI_CLI_HOME:-$HOME/.gemini}"
+GEMINI_HOME="${GEMINI_CLI_HOME:+$GEMINI_CLI_HOME/.gemini}"
+GEMINI_HOME="${GEMINI_HOME:-$HOME/.gemini}"
 HOOK_DIR="$GEMINI_HOME/foresight"
 HOOK_DEST="$HOOK_DIR/foresight_hook.py"
 SDK_SRC="$PLUGIN_DIR/../sdk/python/foresight_plugin_sdk.py"
@@ -122,16 +123,20 @@ if [ "$UNINSTALL" -eq 0 ]; then
   fi
   _ok "Installed hook into $HOOK_DIR"
 else
-  for f in "$HOOK_DEST" "$SDK_DEST"; do
-    if [ -e "$f" ] || [ -L "$f" ]; then
-      run rm -f "$f"
+  if [ "$DO_GEMINI_CLI" -eq 1 ] && [ "$DO_ANTIGRAVITY" -eq 1 ]; then
+    for f in "$HOOK_DEST" "$SDK_DEST"; do
+      if [ -e "$f" ] || [ -L "$f" ]; then
+        run rm -f "$f"
+      fi
+    done
+    if [ "$DRY_RUN" -eq 0 ]; then
+      rm -rf "$HOOK_DIR/__pycache__" 2>/dev/null || true
+      rmdir "$HOOK_DIR" 2>/dev/null || true
     fi
-  done
-  if [ "$DRY_RUN" -eq 0 ]; then
-    rm -rf "$HOOK_DIR/__pycache__" 2>/dev/null || true
-    rmdir "$HOOK_DIR" 2>/dev/null || true
+    _ok "Removed hook from $HOOK_DIR"
+  else
+    _info "Left $HOOK_DIR in place (still used by the other target)"
   fi
-  _ok "Removed hook from $HOOK_DIR"
 fi
 
 # ── Credentials ──────────────────────────────────────────────────────────────

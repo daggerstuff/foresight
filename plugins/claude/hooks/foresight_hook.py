@@ -822,12 +822,16 @@ def _handle_status(doctor: bool = False) -> None:
     if doctor:
         sys.stdout.write(f"[FORESIGHT] plugin: claude hook v1 (mode={MODE}, lane={lane})\n")
         sys.stdout.write(f"[FORESIGHT] server: {FORESIGHT_URL}\n")
-        sys.stdout.write(f"[FORESIGHT] credentials: {CREDS_PATH} "
-                         f"({'present' if os.path.exists(CREDS_PATH) else 'missing'})\n")
-        sys.stdout.write(f"[FORESIGHT] api_key: {'set' if API_KEY else 'unset'} "
-                         f"identity: {'set' if _IDENTITY else 'unset'}\n")
-        sys.stdout.write(f"[FORESIGHT] gated_recall: {'on' if GATED_RECALL_ENABLED else 'off'} "
-                         f"(threshold={GATED_RECALL_THRESHOLD})\n")
+        sys.stdout.write(
+            f"[FORESIGHT] credentials: {CREDS_PATH} ({'present' if os.path.exists(CREDS_PATH) else 'missing'})\n"
+        )
+        sys.stdout.write(
+            f"[FORESIGHT] api_key: {'set' if API_KEY else 'unset'} identity: {'set' if _IDENTITY else 'unset'}\n"
+        )
+        sys.stdout.write(
+            f"[FORESIGHT] gated_recall: {'on' if GATED_RECALL_ENABLED else 'off'} "
+            f"(threshold={GATED_RECALL_THRESHOLD})\n"
+        )
         try:
             cache_size = os.path.getsize(CACHE_PATH) if os.path.exists(CACHE_PATH) else 0
         except OSError:
@@ -870,7 +874,8 @@ def _read_hook_input(stdin_text: str | None) -> dict[str, Any]:
     text_in = stdin_text or ""
     if stdin_text is None:
         with suppress(Exception):
-            text_in = sys.stdin.read()
+            if not sys.stdin.isatty():
+                text_in = sys.stdin.read()
     if not text_in.strip():
         return {}
     parsed = _parse_json(text_in)
