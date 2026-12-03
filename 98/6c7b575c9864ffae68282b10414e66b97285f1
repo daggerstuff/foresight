@@ -1,0 +1,25 @@
+foresight/server.py
+  s_1fe6673b42fb83::t_00b8860b8b6959 5200
+  s_1fe6673b42fb83::t_d397d9b040ef21 2704
+  s_1fe6673b42fb83::t_950d4f2019e9e5 5149-5151,5165,5175-5199,5201-5226
+tests/test_server.py
+  s_1fe6673b42fb83::t_014a8f4b8e1bb9 2581
+  s_1fe6673b42fb83::t_ffdb7b566feef4 63
+  s_1fe6673b42fb83::t_4ad6421c5da3d6 2502-2503,2567-2580,2582-2613
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "986c7b575c9864ffae68282b10414e66b97285f1",
+  "prompts": {},
+  "sessions": {
+    "s_1fe6673b42fb83": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "daffodil-rodent",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
