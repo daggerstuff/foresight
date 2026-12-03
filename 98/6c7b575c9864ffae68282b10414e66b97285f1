@@ -6,6 +6,7 @@ tests/test_server.py
   s_1fe6673b42fb83::t_014a8f4b8e1bb9 2581
   s_1fe6673b42fb83::t_ffdb7b566feef4 63
   s_1fe6673b42fb83::t_4ad6421c5da3d6 2502-2503,2567-2580,2582-2613
+  s_e73733aa39a2ab::t_6c343cdf59ffd0 34,2565-2566
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -18,6 +19,14 @@ tests/test_server.py
         "tool": "windsurf",
         "id": "daffodil-rodent",
         "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    },
+    "s_e73733aa39a2ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a35-1132-7812-ae9f-fcf7daf2d87b",
+        "model": "gpt-6.2-astra"
       },
       "human_author": "Dagger <dagger@pixelated.love>"
     }
