@@ -1,0 +1,19 @@
+plugins/sdk/typescript/tests/index.test.ts
+  s_f2335979425d81::t_2ca56e1707c56b 520,523
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1ff57013d80187a0cb36f8bff7f7a730e634688",
+  "prompts": {},
+  "sessions": {
+    "s_f2335979425d81": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "143b1e48-bce7-4547-acd6-6ceb4955b7f1",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
