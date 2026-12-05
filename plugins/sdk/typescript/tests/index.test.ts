@@ -517,10 +517,10 @@ describe('REST payload and fail-safe contract', () => {
       const delays: unknown[] = []
       const realSetTimeout = globalThis.setTimeout
       const timerSpy = vi.spyOn(globalThis, 'setTimeout')
-      timerSpy.mockImplementation(((cb: () => void, ms?: number) => {
+      timerSpy.mockImplementation((cb: () => void, ms?: number) => {
         delays.push(ms)
         return realSetTimeout(cb, ms)
-      }) as never)
+      })
       const fetchMock = vi.fn(
         (_url: string, init?: RequestInit) =>
           new Promise<Response>((_resolve, reject) => {
