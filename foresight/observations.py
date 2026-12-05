@@ -591,6 +591,51 @@ def _find_observation(
     return _observation_row(row) if row else None
 
 
+def _insert_observation(
+    candidate: dict[str, Any],
+    *,
+    scope: dict[str, Any],
+    supporting_episode_ids: list[str],
+    memory_type: str,
+    now: str,
+) -> tuple[dict[str, Any], bool]:
+    """Insert a brand-new observation row and store its embedding."""
+    user_id = scope["user_id"]
+    tenant_id = scope["tenant_id"]
+    agent_id = scope["agent_id"]
+    project = scope["project"]
+    obs_id = uuid.uuid4().hex[:16]
+    supporting = list(dict.fromkeys(candidate["supporting_memory_ids"]))
+    _execute(
+        """INSERT INTO observations
+        (id, tenant_id, user_id, agent_id, project, pattern_key, observation_text, category,
+         confidence, supporting_memory_ids, supporting_episode_ids, memory_type, evidence_count, status,
+         first_seen_at, last_refined_at, version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 1)""",
+        (
+            obs_id,
+            tenant_id,
+            user_id,
+            agent_id or "default",
+            project or "default",
+            candidate["pattern_key"],
+            candidate["observation_text"],
+            candidate.get("category"),
+            candidate["confidence"],
+            json.dumps(supporting),
+            json.dumps(supporting_episode_ids),
+            memory_type,
+            len(supporting) + len(supporting_episode_ids),
+            now,
+            now,
+        ),
+    )
+    row = _fetch_one("SELECT * FROM observations WHERE id = ?", (obs_id,))
+    obs = _observation_row(row) if row else {"id": obs_id, **candidate}
+    _store_observation_embedding(obs_id, user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"])
+    return obs, True
+
+
 def _upsert_observation(
     candidate: dict[str, Any],
     *,
@@ -615,36 +660,13 @@ def _upsert_observation(
     memory_type = candidate.get("memory_type") or "semantic"
 
     if existing is None:
-        obs_id = uuid.uuid4().hex[:16]
-        supporting = list(dict.fromkeys(candidate["supporting_memory_ids"]))
-        _execute(
-            """INSERT INTO observations
-            (id, tenant_id, user_id, agent_id, project, pattern_key, observation_text, category,
-             confidence, supporting_memory_ids, supporting_episode_ids, memory_type, evidence_count, status,
-             first_seen_at, last_refined_at, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 1)""",
-            (
-                obs_id,
-                tenant_id,
-                user_id,
-                agent_id or "default",
-                project or "default",
-                candidate["pattern_key"],
-                candidate["observation_text"],
-                candidate.get("category"),
-                candidate["confidence"],
-                json.dumps(supporting),
-                json.dumps(supporting_episode_ids),
-                memory_type,
-                len(supporting) + len(supporting_episode_ids),
-                now,
-                now,
-            ),
+        return _insert_observation(
+            candidate,
+            scope={"user_id": user_id, "tenant_id": tenant_id, "agent_id": agent_id, "project": project},
+            supporting_episode_ids=supporting_episode_ids,
+            memory_type=memory_type,
+            now=now,
         )
-        row = _fetch_one("SELECT * FROM observations WHERE id = ?", (obs_id,))
-        obs = _observation_row(row) if row else {"id": obs_id, **candidate}
-        _store_observation_embedding(obs_id, user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"])
-        return obs, True
 
     memory_type = candidate.get("memory_type") or "semantic"
     current = existing
