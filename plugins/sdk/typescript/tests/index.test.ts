@@ -30,6 +30,12 @@ const ENV_KEYS = [
   'XDG_CONFIG_HOME',
 ] as const
 
+/** Parse the JSON request body a stubbed fetch received. */
+function jsonBody(init?: RequestInit): unknown {
+  if (typeof init?.body !== 'string') throw new Error('expected a string request body')
+  return JSON.parse(init.body)
+}
+
 function stubFetch(impl: (url: string, init?: RequestInit) => unknown) {
   const spy = vi.fn(async (url: unknown, init?: RequestInit) => {
     const result = impl(String(url), init)
@@ -270,7 +276,7 @@ describe('client helpers (fail-safe)', () => {
     expect(ok).toBe(true)
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('http://127.0.0.1:8764/ui/api/capture')
-    expect(JSON.parse(String(init.body))).toMatchObject({
+    expect(jsonBody(init)).toMatchObject({
       text: 'hello',
       session_id: 'sess',
     })
@@ -317,7 +323,7 @@ describe('client helpers (fail-safe)', () => {
     expect(ok).toBe(true)
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('http://127.0.0.1:8764/ui/api/telemetry/event')
-    expect(JSON.parse(String(init.body))).toEqual({
+    expect(jsonBody(init)).toEqual({
       event: 'recall.injected',
       plugin: 'mastracode',
       surface: 'extension',
@@ -356,7 +362,7 @@ describe('REST payload and fail-safe contract', () => {
     const sdk = await import('../src/index.js')
     const sent: Array<{ url: string; body: unknown }> = []
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-      sent.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+      sent.push({ url, body: jsonBody(init) })
       return new Response('{}', { status: 200 })
     })
     await expect(
@@ -456,7 +462,7 @@ describe('REST payload and fail-safe contract', () => {
     const sdk = await import('../src/index.js')
     const urls: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
-      urls.push(String(url))
+      urls.push(url)
       return new Response('down', { status: 503 })
     })
     await expect(sdk.fetchInjectContext('q')).resolves.toBeNull()
@@ -480,14 +486,14 @@ describe('REST payload and fail-safe contract', () => {
   })
 
   it('fetchInjectContext sends the resolved lane in the MCP fallback', async () => {
-    const bodies: string[] = []
+    const bodies: unknown[] = []
     vi.stubGlobal(
       'fetch',
       async (url: string, init?: RequestInit) => {
-        if (String(url).endsWith('/ui/api/inject')) {
+        if (url.endsWith('/ui/api/inject')) {
           return new Response('down', { status: 503 })
         }
-        bodies.push(String(init?.body ?? ''))
+        bodies.push(jsonBody(init))
         return new Response(
           JSON.stringify({
             result: { content: [{ type: 'text', text: 'mcp memories' }] },
@@ -502,7 +508,7 @@ describe('REST payload and fail-safe contract', () => {
     })
     expect(out).toBe('mcp memories')
     expect(bodies).toHaveLength(1)
-    expect(bodies[0]).toContain('"user_id":"alice"')
+    expect(bodies[0]).toMatchObject({ params: { arguments: { params: { user_id: 'alice' } } } })
   })
 
   it(
@@ -595,7 +601,7 @@ describe('credential and transport edge cases', () => {
       { apiKey: 'sk-test', credentialsPath: '/nonexistent' },
     )
     const [, init] = spy.mock.calls[0] as unknown as [string, RequestInit]
-    const body = JSON.parse(String(init.body)) as {
+    const body = jsonBody(init) as {
       params?: { _meta?: Record<string, unknown> }
     }
     expect(body.params?._meta?.api_key).toBe('sk-test')
@@ -609,7 +615,7 @@ describe('credential and transport edge cases', () => {
       { credentialsPath: '/nonexistent' },
     )
     const [, init] = spy.mock.calls[0] as unknown as [string, RequestInit]
-    expect(JSON.parse(String(init.body))).toMatchObject({
+    expect(jsonBody(init)).toMatchObject({
       surface: 'cli',
       score: 1,
     })
