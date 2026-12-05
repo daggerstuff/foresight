@@ -121,7 +121,7 @@ export async function loadCredentials(
     }
     return ''
   }
-  const identity = config?.identity || pick('FORESIGHT_IDENTITY')
+  const identity = config?.identity ?? pick('FORESIGHT_IDENTITY')
   const identityLane = identity ? identity.split('@', 1)[0] : ''
   const userId =
     firstNonBlank(config?.userId, pick('FORESIGHT_USER_ID')) ?? ''
@@ -621,7 +621,7 @@ export async function autoCaptureTurn(
   void mcpCall(
     'process_session_transcript',
     {
-      session_id: sessionId || config?.sessionFallback || 'agent-session',
+      session_id: sessionId ?? config?.sessionFallback ?? 'agent-session',
       messages,
       ...laneArgs(credentials),
     },

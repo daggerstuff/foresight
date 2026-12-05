@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from .enhanced_synthesizer import EnhancedMemorySynthesizer
 from .memory_types import MemoryObject
@@ -591,6 +591,230 @@ def _find_observation(
     return _observation_row(row) if row else None
 
 
+def _insert_observation(
+    candidate: dict[str, Any],
+    *,
+    scope: dict[str, Any],
+    supporting_episode_ids: list[str],
+    memory_type: str,
+    now: str,
+) -> tuple[dict[str, Any], bool]:
+    """Insert a brand-new observation row and store its embedding."""
+    user_id = scope["user_id"]
+    tenant_id = scope["tenant_id"]
+    agent_id = scope["agent_id"]
+    project = scope["project"]
+    obs_id = uuid.uuid4().hex[:16]
+    supporting = list(dict.fromkeys(candidate["supporting_memory_ids"]))
+    _execute(
+        """INSERT INTO observations
+        (id, tenant_id, user_id, agent_id, project, pattern_key, observation_text, category,
+         confidence, supporting_memory_ids, supporting_episode_ids, memory_type, evidence_count, status,
+         first_seen_at, last_refined_at, version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 1)""",
+        (
+            obs_id,
+            tenant_id,
+            user_id,
+            agent_id or "default",
+            project or "default",
+            candidate["pattern_key"],
+            candidate["observation_text"],
+            candidate.get("category"),
+            candidate["confidence"],
+            json.dumps(supporting),
+            json.dumps(supporting_episode_ids),
+            memory_type,
+            len(supporting) + len(supporting_episode_ids),
+            now,
+            now,
+        ),
+    )
+    row = _fetch_one("SELECT * FROM observations WHERE id = ?", (obs_id,))
+    obs = _observation_row(row) if row else {"id": obs_id, **candidate}
+    _store_observation_embedding(obs_id, user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"])
+    return obs, True
+
+
+class _ScanBaseline(NamedTuple):
+    """What the caller's verdict scan could see when it judged this row."""
+
+    episodes: set[str]
+    replaces: bool
+    version_scanned: bool
+    base_version: int
+    refused: bool
+
+    def outranked_by(self, row: dict[str, Any]) -> bool:
+        """True when a newer replacement moved the row past this scan."""
+        return self.replaces and self.version_scanned and int(row.get("version") or 0) > self.base_version
+
+
+def _scan_baseline(candidate: dict[str, Any], *, current: dict[str, Any]) -> _ScanBaseline:
+    """Read the caller's scan baseline and decide whether it may still write.
+
+    None on both fields means the caller never scanned (a plain refinement,
+    which merges). An explicit 0 with no episodes means the scan ran and found
+    no row, so anything stored now arrived after the verdicts it judged: an
+    older scan must never replace a newer writer's evidence just because its
+    own baseline was empty.
+
+    An episode baseline alone says which ids the scan saw, not when it saw
+    them, so only a stated version orders the scan against the row: a
+    replacement carrying just episode ids merges instead of being refused.
+    """
+    raw_base_version = candidate.get("scan_base_version")
+    raw_base_episodes = candidate.get("scan_base_episode_ids")
+    version_scanned = raw_base_version is not None
+    base_version = int(raw_base_version or 0)
+    replaces = bool(candidate.get("replace_episode_evidence"))
+    refused = replaces and version_scanned and int(current.get("version") or 0) > base_version
+    episodes = (
+        set(raw_base_episodes) if raw_base_episodes is not None else set(current.get("supporting_episode_ids", []))
+    )
+    return _ScanBaseline(
+        episodes=episodes,
+        replaces=replaces,
+        version_scanned=version_scanned,
+        base_version=base_version,
+        refused=refused,
+    )
+
+
+def _adds_nothing(
+    candidate: dict[str, Any],
+    *,
+    current: dict[str, Any],
+    merged: dict[str, Any],
+) -> bool:
+    """True when the candidate leaves the row byte-for-byte unchanged.
+
+    A confidence-only improvement is still a refinement: without that case
+    the row keeps its stale confidence, version, and last_refined_at.
+    """
+    return (
+        candidate["observation_text"] == current.get("observation_text")
+        and merged["category"] == current.get("category")
+        and merged["confidence"] == float(current.get("confidence") or 0.0)
+        and merged["supporting_memory_ids"] == current["supporting_memory_ids"]
+        and merged["supporting_episode_ids"] == current.get("supporting_episode_ids", [])
+        and merged["memory_type"] == (current.get("memory_type") or "semantic")
+        and float(candidate["confidence"]) <= float(current["confidence"])
+    )
+
+
+def _merge_evidence(
+    candidate: dict[str, Any],
+    *,
+    current: dict[str, Any],
+    supporting_episode_ids: list[str],
+    scan_base_episodes: set[str],
+    memory_type: str,
+) -> dict[str, Any] | None:
+    """Compute the refined row, or None when the candidate adds nothing.
+
+    A replacement keeps any episode the caller's scan never saw: those ids
+    arrived after the verdicts being applied and were never judged.
+    """
+    prior_memory_type = current.get("memory_type") or "semantic"
+    new_memory_type = memory_type if memory_type != "semantic" or prior_memory_type == "semantic" else prior_memory_type
+    merged_ids = list(dict.fromkeys(current["supporting_memory_ids"] + candidate["supporting_memory_ids"]))
+    if candidate.get("replace_episode_evidence"):
+        unseen = [eid for eid in current.get("supporting_episode_ids", []) if eid not in scan_base_episodes]
+        merged_episodes = list(dict.fromkeys(supporting_episode_ids + unseen))
+    else:
+        merged_episodes = list(dict.fromkeys(current.get("supporting_episode_ids", []) + supporting_episode_ids))
+    merged = {
+        "observation_text": candidate["observation_text"],
+        "category": candidate.get("category") or current.get("category"),
+        "confidence": max(float(current.get("confidence") or 0.0), float(candidate["confidence"])),
+        "supporting_memory_ids": merged_ids,
+        "supporting_episode_ids": merged_episodes,
+        "memory_type": new_memory_type,
+    }
+    return None if _adds_nothing(candidate, current=current, merged=merged) else merged
+
+
+def _reconcile_after_write(
+    current: dict[str, Any],
+    *,
+    written: bool,
+    scan: _ScanBaseline,
+    candidate: dict[str, Any],
+    scope: dict[str, str],
+) -> tuple[dict[str, Any], bool, bool]:
+    """Re-read the row after an attempted write.
+
+    Returns (row, settled, wrote). settled=False means another writer got
+    there first and the caller should retry against the row now in hand.
+    """
+    user_id = scope["user_id"]
+    tenant_id = scope["tenant_id"]
+    row = _fetch_one(
+        "SELECT * FROM observations WHERE id = ? AND tenant_id = ? AND user_id = ?",
+        (current["id"], tenant_id, user_id),
+    )
+    fresh = _observation_row(row) if row else None
+    if written or fresh is None or fresh.get("status") == "archived":
+        if written:
+            _store_observation_embedding(
+                current["id"], user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"]
+            )
+        return (fresh or current), True, written
+    if scan.outranked_by(fresh):
+        # A newer scan replaced this row between the version check and the
+        # update. Retrying with the original candidate would restore the
+        # evidence that scan deliberately dropped, so the replacement yields
+        # to it instead of merging.
+        return fresh, True, False
+    # Another writer refined the same observation first: merge onto its
+    # evidence instead of overwriting the ids it just added.
+    return fresh, False, False
+
+
+def _apply_refinement(
+    merged: dict[str, Any],
+    *,
+    current: dict[str, Any],
+    user_id: str,
+    tenant_id: str,
+) -> bool:
+    """Write the refined row under a version guard; True if this call won."""
+    now = _now_iso()
+    merged_ids = merged["supporting_memory_ids"]
+    merged_episodes = merged["supporting_episode_ids"]
+    conn = _connect()
+    try:
+        cursor = conn.execute(
+            """UPDATE observations SET observation_text = ?, category = ?, confidence = ?,
+               supporting_memory_ids = ?, supporting_episode_ids = ?, memory_type = ?,
+               evidence_count = ?, status = 'refined',
+               last_refined_at = ?, version = ?
+               WHERE id = ? AND tenant_id = ? AND user_id = ? AND version = ? AND status <> 'archived'""",
+            (
+                merged["observation_text"],
+                merged["category"],
+                merged["confidence"],
+                json.dumps(merged_ids),
+                json.dumps(merged_episodes),
+                merged["memory_type"],
+                len(merged_ids) + len(merged_episodes),
+                now,
+                int(current["version"]) + 1,
+                current["id"],
+                tenant_id,
+                user_id,
+                int(current["version"]),
+            ),
+        )
+        written = cursor.rowcount == 1
+        if written:
+            conn.commit()
+    finally:
+        conn.close()
+    return written
+
+
 def _upsert_observation(
     candidate: dict[str, Any],
     *,
@@ -615,140 +839,50 @@ def _upsert_observation(
     memory_type = candidate.get("memory_type") or "semantic"
 
     if existing is None:
-        obs_id = uuid.uuid4().hex[:16]
-        supporting = list(dict.fromkeys(candidate["supporting_memory_ids"]))
-        _execute(
-            """INSERT INTO observations
-            (id, tenant_id, user_id, agent_id, project, pattern_key, observation_text, category,
-             confidence, supporting_memory_ids, supporting_episode_ids, memory_type, evidence_count, status,
-             first_seen_at, last_refined_at, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, 1)""",
-            (
-                obs_id,
-                tenant_id,
-                user_id,
-                agent_id or "default",
-                project or "default",
-                candidate["pattern_key"],
-                candidate["observation_text"],
-                candidate.get("category"),
-                candidate["confidence"],
-                json.dumps(supporting),
-                json.dumps(supporting_episode_ids),
-                memory_type,
-                len(supporting) + len(supporting_episode_ids),
-                now,
-                now,
-            ),
+        return _insert_observation(
+            candidate,
+            scope={"user_id": user_id, "tenant_id": tenant_id, "agent_id": agent_id, "project": project},
+            supporting_episode_ids=supporting_episode_ids,
+            memory_type=memory_type,
+            now=now,
         )
-        row = _fetch_one("SELECT * FROM observations WHERE id = ?", (obs_id,))
-        obs = _observation_row(row) if row else {"id": obs_id, **candidate}
-        _store_observation_embedding(obs_id, user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"])
-        return obs, True
 
     memory_type = candidate.get("memory_type") or "semantic"
     current = existing
-    # None on both fields means the caller never scanned (a plain refinement,
-    # which merges). An explicit 0 with no episodes means the scan ran and
-    # found no row, so anything stored now arrived after the verdicts it
-    # judged: an older scan must never replace a newer writer's evidence just
-    # because its own baseline was empty.
-    raw_base_version = candidate.get("scan_base_version")
-    raw_base_episodes = candidate.get("scan_base_episode_ids")
-    # An episode baseline alone says which ids the scan saw, not when it saw
-    # them, so only a stated version orders the scan against the row: a
-    # replacement carrying just episode ids merges instead of being refused.
-    version_scanned = raw_base_version is not None
-    base_version = int(raw_base_version or 0)
-    replaces = bool(candidate.get("replace_episode_evidence"))
-    if replaces and version_scanned and int(current.get("version") or 0) > base_version:
+    scan = _scan_baseline(candidate, current=current)
+    if scan.refused:
         # The row appeared or moved after the caller's scan: the evidence a
         # replacement would drop was recorded later and was never part of the
         # verdicts it judged. A newer pass owns this row.
         return current, False
-    # The episode ids the caller's verdict scan could see. A replacement run
-    # that loses a version race must not drop what another writer recorded
-    # after the scan began, because the scan never judged those ids.
-    scan_base_episodes = (
-        set(raw_base_episodes) if raw_base_episodes is not None else set(existing.get("supporting_episode_ids", []))
-    )
+    scan_base_episodes = scan.episodes
     for _attempt in range(_MAX_UPSERT_ATTEMPTS):
-        prior_memory_type = current.get("memory_type") or "semantic"
-        new_memory_type = (
-            memory_type if memory_type != "semantic" or prior_memory_type == "semantic" else prior_memory_type
+        merged = _merge_evidence(
+            candidate,
+            current=current,
+            supporting_episode_ids=supporting_episode_ids,
+            scan_base_episodes=scan_base_episodes,
+            memory_type=memory_type,
         )
-        merged_ids = list(dict.fromkeys(current["supporting_memory_ids"] + candidate["supporting_memory_ids"]))
-        if candidate.get("replace_episode_evidence"):
-            unseen = [eid for eid in current.get("supporting_episode_ids", []) if eid not in scan_base_episodes]
-            merged_episodes = list(dict.fromkeys(supporting_episode_ids + unseen))
-        else:
-            merged_episodes = list(dict.fromkeys(current.get("supporting_episode_ids", []) + supporting_episode_ids))
-        new_category = candidate.get("category") or current.get("category")
-        new_confidence = max(float(current.get("confidence") or 0.0), float(candidate["confidence"]))
-        if (
-            candidate["observation_text"] == current.get("observation_text")
-            and new_category == current.get("category")
-            and new_confidence == float(current.get("confidence") or 0.0)
-            and merged_ids == current["supporting_memory_ids"]
-            and merged_episodes == current.get("supporting_episode_ids", [])
-            and new_memory_type == prior_memory_type
-            # A confidence-only improvement is still a refinement: without this
-            # the row keeps its stale confidence, version, and last_refined_at.
-            and float(candidate["confidence"]) <= float(current["confidence"])
-        ):
+        if merged is None:
             return current, False
 
-        now = _now_iso()
-        conn = _connect()
-        try:
-            cursor = conn.execute(
-                """UPDATE observations SET observation_text = ?, category = ?, confidence = ?,
-                   supporting_memory_ids = ?, supporting_episode_ids = ?, memory_type = ?,
-                   evidence_count = ?, status = 'refined',
-                   last_refined_at = ?, version = ?
-                   WHERE id = ? AND tenant_id = ? AND user_id = ? AND version = ? AND status <> 'archived'""",
-                (
-                    candidate["observation_text"],
-                    new_category,
-                    new_confidence,
-                    json.dumps(merged_ids),
-                    json.dumps(merged_episodes),
-                    new_memory_type,
-                    len(merged_ids) + len(merged_episodes),
-                    now,
-                    int(current["version"]) + 1,
-                    current["id"],
-                    tenant_id,
-                    user_id,
-                    int(current["version"]),
-                ),
-            )
-            written = cursor.rowcount == 1
-            if written:
-                conn.commit()
-        finally:
-            conn.close()
-
-        row = _fetch_one(
-            "SELECT * FROM observations WHERE id = ? AND tenant_id = ? AND user_id = ?",
-            (current["id"], tenant_id, user_id),
+        written = _apply_refinement(
+            merged,
+            current=current,
+            user_id=user_id,
+            tenant_id=tenant_id,
         )
-        fresh = _observation_row(row) if row else None
-        if written or fresh is None or fresh.get("status") == "archived":
-            if written:
-                _store_observation_embedding(
-                    current["id"], user_id=user_id, tenant_id=tenant_id, text=candidate["observation_text"]
-                )
-            return (fresh or current), written
-        if replaces and version_scanned and int(fresh.get("version") or 0) > base_version:
-            # A newer scan replaced this row between the version check and the
-            # update. Retrying with the original candidate would restore the
-            # evidence that scan deliberately dropped, so the replacement
-            # yields to it instead of merging.
-            return fresh, False
-        # Another writer refined the same observation first: merge onto its
-        # evidence instead of overwriting the ids it just added.
-        current = fresh
+
+        current, settled, winner = _reconcile_after_write(
+            current,
+            written=written,
+            scan=scan,
+            candidate=candidate,
+            scope={"user_id": user_id, "tenant_id": tenant_id},
+        )
+        if settled:
+            return current, winner
     return current, False
 
 
