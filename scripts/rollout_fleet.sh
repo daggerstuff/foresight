@@ -7,7 +7,7 @@
 #
 # Hosts (ssh config aliases in ~/.ssh/config):
 #   local   -> this machine (localhost)
-#   daphne  -> 40.160.4.49  (user vivi)
+#   daphne  -> 34.170.63.175  (user vivi)
 #   jerry   -> 9.205.154.128 (user vivi)
 #   hermes  -> 35.202.60.18  (user chad)
 #

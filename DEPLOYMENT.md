@@ -220,7 +220,7 @@ bash scripts/rollout_fleet.sh --apply
 #### Fleet Node Matrix
 
 - **`local`**: `localhost` (Development workstation)
-- **`daphne`**: `40.160.4.49` (`vivi@daphne`, agent execution host)
+- **`daphne`**: `34.170.63.175` (`vivi@daphne`, agent execution host)
 - **`jerry`**: `9.205.154.128` (`vivi@jerry`, agent execution host)
 - **`hermes`**: `35.202.60.18` (`chad@hermes`, agent execution host)
 

@@ -89,3 +89,6 @@ replit.md
 .sourcery.yaml
 cubic.yaml
 AGENT_GOAL.md
+
+# Generated agent knowledge-base docs
+AGENTS.md
