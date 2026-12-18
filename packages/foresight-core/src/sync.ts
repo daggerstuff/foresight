@@ -126,7 +126,6 @@ export type ProgressCallback = (progress: SyncProgress) => void
 export class SyncManager {
   private readonly nodeId: string
   private readonly maxRetries: number
-  private readonly retryDelay: number
   private readonly storage: OperationStorage
   private readonly syncCallback?: SyncCallback
   private status: SyncStatus = SyncStatus.Idle
@@ -138,14 +137,12 @@ export class SyncManager {
     options: {
       nodeId?: string
       maxRetries?: number
-      retryDelay?: number
       storage?: OperationStorage
       syncCallback?: SyncCallback
     } = {},
   ) {
     this.nodeId = options.nodeId ?? 'default'
     this.maxRetries = options.maxRetries ?? 3
-    this.retryDelay = options.retryDelay ?? 1.0
     this.storage = options.storage ?? new InMemoryOperationStorage()
     this.syncCallback = options.syncCallback
   }
