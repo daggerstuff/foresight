@@ -1,0 +1,23 @@
+tests/test_rerank_stage.py
+  s_f01c6f9d11db94::t_2234031883f476 206-219
+foresight/reranker.py
+  s_f01c6f9d11db94::t_8b873492914004 128-134,140,147,150-155
+README.md
+  s_f01c6f9d11db94::t_baee6615b0715f 150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "775d7c862260d7992af678fe591666e5e5ed86f8",
+  "prompts": {},
+  "sessions": {
+    "s_f01c6f9d11db94": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "likeable-client",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}

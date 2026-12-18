@@ -1,0 +1,50 @@
+plugins/claude/foresight.plugin.json
+  s_afc8e2430dd26d::t_dfcc1324ec40d8 104-105
+  s_afc8e2430dd26d::t_080520770f9401 88-92
+plugins/claude/README.md
+  s_afc8e2430dd26d::t_92771c5a288af4 45-46
+  s_afc8e2430dd26d::t_e97e322ee52696 108-137
+  s_afc8e2430dd26d::t_802210b3abdb36 16,18
+plugins/claude/install_support.py
+  s_afc8e2430dd26d::t_afaa6fc9685eb3 126-139,153-161,164-196,202-204
+  s_afc8e2430dd26d::t_cc814214032428 140-152,162-163
+plugins/claude/SAMPLE-SESSION.md
+  s_afc8e2430dd26d::t_233bdb31bd7107 1-77
+plugins/claude/install.sh
+  s_afc8e2430dd26d::t_a578df75743150 169-174,178-196
+  s_afc8e2430dd26d::t_70c7a9aebf8617 52
+  s_afc8e2430dd26d::t_e90a79c9a9dc5f 107
+  s_afc8e2430dd26d::t_210d705ae210d8 247
+  s_afc8e2430dd26d::t_77019d002e62ee 60-61
+  s_afc8e2430dd26d::t_3240ef7a91d64b 63
+  s_afc8e2430dd26d::t_603fa7c8e623fd 26-36
+  s_afc8e2430dd26d::t_902e34435f0457 123
+  s_afc8e2430dd26d::t_e3d233b4885334 42
+  s_afc8e2430dd26d::t_86723a88d41626 13-14
+  s_afc8e2430dd26d::t_f589575a9ac4fc 120
+  s_afc8e2430dd26d::t_3d1d51680bd12f 175-177
+  s_afc8e2430dd26d::t_3fffed86cf210e 117,291,296,299-303
+  s_afc8e2430dd26d::t_6e5cba99283836 94
+  s_afc8e2430dd26d::t_b9d3041bc1f90d 266-273
+plugins/claude/hooks/foresight_hook.py
+  s_afc8e2430dd26d::t_938036eadfae23 886
+  s_afc8e2430dd26d::t_cf3f9dab35fd76 814
+  s_afc8e2430dd26d::t_4395fada32e9f2 885
+  s_afc8e2430dd26d::t_83d09a4c0a9139 791-813,815-855
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "22583361e19f00bdcc2464a4587762e1524e2b46",
+  "prompts": {},
+  "sessions": {
+    "s_afc8e2430dd26d": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pentagonal-wind",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}

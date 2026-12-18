@@ -1,0 +1,20 @@
+.github/workflows/ci.yml
+  h_07d84030f79d30 245
+.github/workflows/publish.yml
+  h_07d84030f79d30 162
+packages/foresight-core/package.json
+  h_07d84030f79d30 50
+packages/foresight-core/pnpm-lock.yaml
+  h_07d84030f79d30 10-11,15-16,20-21,25-26,30-31,35-36,40-41,46-47,52-59,64-65,70-71,76-77,82-83,88-89,93-94,98-99,103-104,110-113,116,119,122,125,128,131,134,137,140,143,146,149,152,155,158,160-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5026c5da2ab1cce24a7e7b8112b40b77f2346888",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
