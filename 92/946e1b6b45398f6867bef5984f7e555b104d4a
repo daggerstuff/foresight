@@ -1,0 +1,22 @@
+foresight/observations.py
+  s_f2335979425d81::t_4c8545fc7af9fd 597,603-606
+  s_f2335979425d81::t_e3fcbcf1815ea7 594-596,598-602,607-638
+  s_f2335979425d81::t_6419e50d410f29 665
+  s_f2335979425d81::t_c05195b847d94e 663-664,666-668
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92946e1b6b45398f6867bef5984f7e555b104d4a",
+  "prompts": {},
+  "sessions": {
+    "s_f2335979425d81": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "143b1e48-bce7-4547-acd6-6ceb4955b7f1",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}

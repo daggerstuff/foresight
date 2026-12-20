@@ -1,0 +1,28 @@
+plugins/sdk/typescript/src/index.ts
+  s_f2335979425d81::t_b84afdb05168c4 124
+  s_f2335979425d81::t_33903b2d169e3f 624
+plugins/sdk/typescript/tests/index.test.ts
+  s_f2335979425d81::t_ae644d64dfb742 33-38
+  s_f2335979425d81::t_de485dbabcfd4a 365
+  s_f2335979425d81::t_b1c072f6dfc1d3 465,493
+  s_f2335979425d81::t_6f1c40c5f84310 489
+  s_f2335979425d81::t_54d7ab225868f9 511
+  s_f2335979425d81::t_6bf381d4b8420e 496
+  s_f2335979425d81::t_8f2193649535d2 279,326,604,618
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4b659df0945564781c1bfea8ef4b697c54cf5331",
+  "prompts": {},
+  "sessions": {
+    "s_f2335979425d81": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "143b1e48-bce7-4547-acd6-6ceb4955b7f1",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}

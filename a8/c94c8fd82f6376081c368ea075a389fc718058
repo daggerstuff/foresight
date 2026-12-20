@@ -1,0 +1,33 @@
+foresight/observations.py
+  s_f2335979425d81::t_1e7d65cd5c64c9 738-743,745-750,753-774
+  s_f2335979425d81::t_3eee3f395d6e15 877-881,884-885
+  s_f2335979425d81::t_b00ea3816a3e0a 30
+  s_f2335979425d81::t_1a3874be1bea4c 706-726,728,731-734,736-737,775-817
+  s_f2335979425d81::t_3c79a7e4b172ba 727,729-730,735
+  s_f2335979425d81::t_517063f811635a 697-701
+  s_f2335979425d81::t_bea3dbcb22f707 751-752
+  s_f2335979425d81::t_e59c31438b78d6 688
+  s_f2335979425d81::t_bf74dcb4b0d4e8 852-853,858
+  s_f2335979425d81::t_4ef2c5611a7b53 860-865,867,870-875
+  s_f2335979425d81::t_477742841820c3 882
+  s_f2335979425d81::t_edcb1661f5525b 744
+  s_f2335979425d81::t_cee3f3fa69fd49 639-683
+  s_f2335979425d81::t_ebe07f43750a4d 684-687,689-696,702-705
+  s_f2335979425d81::t_c6f3d509e7b77c 876
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a8c94c8fd82f6376081c368ea075a389fc718058",
+  "prompts": {},
+  "sessions": {
+    "s_f2335979425d81": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "143b1e48-bce7-4547-acd6-6ceb4955b7f1",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}

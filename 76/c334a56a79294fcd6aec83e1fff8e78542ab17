@@ -1,0 +1,47 @@
+foresight/server.py
+  s_f01c6f9d11db94::t_ba857d2e6c21bb 7936
+  s_f01c6f9d11db94::t_e27971c00cde2e 5936,7754,7818
+foresight/observations.py
+  s_f01c6f9d11db94::t_8e8c658f698123 384-391
+  s_f01c6f9d11db94::t_d1f9f629a31f15 444-446
+  s_f01c6f9d11db94::t_e27971c00cde2e 324,520,543
+  s_f01c6f9d11db94::t_fc40c03e1410dc 414-416
+foresight/reflection_engine.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 408
+foresight/telemetry.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 216
+tests/test_curation_scheduler.py
+  s_f01c6f9d11db94::t_e27971c00cde2e 14-16,31-32,72,78,85-86,130
+tests/test_observations.py
+  s_f01c6f9d11db94::t_b89c8adbf64cc5 632
+  s_f01c6f9d11db94::t_e27971c00cde2e 23,27-40,615,619-621,623,629,634,672-675,681-685,691,694-696,698-701
+  s_f01c6f9d11db94::t_690d12e17b6e63 647
+  s_f01c6f9d11db94::t_e35892e24db64d 660
+  s_05fa2bd8913398::t_6bcddda923c675 13
+  s_f01c6f9d11db94::t_e5d972382c6c0b 648
+  s_f01c6f9d11db94::t_473f56673d25aa 654
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "76c334a56a79294fcd6aec83e1fff8e78542ab17",
+  "prompts": {},
+  "sessions": {
+    "s_05fa2bd8913398": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "0c15d9de-7565-4875-a8ef-d6503d979a5d",
+        "model": "custom:9Router-nvidia-step-5-preview"
+      },
+      "human_author": null
+    },
+    "s_f01c6f9d11db94": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "likeable-client",
+        "model": "unknown"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
