@@ -65,7 +65,14 @@ from .backend.schema_ddl import (
 )
 from .block_registry import InjectionPoint, initialize_default_blocks
 from .capabilities import get_capabilities_report
-from .capture import CaptureOptions, ReprocessOptions, get_capture_pipeline
+from .capture import (
+    CaptureOptions,
+    ReprocessOptions,
+    filter_block_content,
+    get_capture_pipeline,
+    low_signal_reason,
+    normalize_candidate,
+)
 from .client_attribution import AttributionMiddleware, read_cursor, resolve_source_tool, update_cursor
 from .clustering import ClusterResult, cluster_memories
 from .config import (
@@ -4577,11 +4584,21 @@ def _handle_context_block_update(agent, label: str, content: str | None, visibil
     """Helper for context block update action."""
     if content is None:
         return _tool_error("update", "'content' is required for update.", label=label)
+    filtered = filter_block_content(content, label)
+    if filtered == content:
+        dropped = 0
+    else:
+        # Blank lines are stripped at the edges by the filter; count only
+        # non-blank lines so the number reflects low-signal items.
+        dropped = sum(1 for line in content.splitlines() if line.strip()) - sum(
+            1 for line in filtered.splitlines() if line.strip()
+        )
     try:
-        agent.update_block(label, content, visibility=visibility)
+        agent.update_block(label, filtered, visibility=visibility)
     except ValueError as exc:
         return _tool_error("update", str(exc), label=label)
-    return _tool_response(ok=True, action="update", label=label, message=f"Updated block '{label}'")
+    suffix = f" ({dropped} low-signal line(s) dropped)" if dropped else ""
+    return _tool_response(ok=True, action="update", label=label, message=f"Updated block '{label}'{suffix}")
 
 
 def _context_block_options(
@@ -4710,6 +4727,11 @@ def manage_subconscious(options: SubconsciousAction, user_id: str | None = None)
     )
 
 
+# Block categories are storage labels; the capture gate speaks extractor
+# categories. Bridge the two so the pending-item rules actually apply.
+_BRIDGE_GATE_CATEGORY = {"pending": "pending_item", "pattern": "pattern", "preference": "preference"}
+
+
 def _bridge_context_blocks_to_memories(agent, uid: str) -> int:
     """Bridge extracted context block items into the memory store.
 
@@ -4748,7 +4770,26 @@ def _bridge_context_blocks_to_memories(agent, uid: str) -> int:
                     clean_line,
                     flags=re.IGNORECASE,
                 ).strip(" -")
+                # Session suffixes and bullet timestamps survive the prefix
+                # strip above and defeat content-hash dedupe: the same fact is
+                # stored once per capture run, each with a fresh timestamp.
+                clean_line = normalize_candidate(clean_line)
                 if not clean_line:
+                    continue
+
+                # Model-written block prose is the same source the extractor
+                # reads: advice, filler and re-ingested capture output must not
+                # become memories just because they arrived via a block.
+                reason = low_signal_reason(
+                    clean_line,
+                    role="assistant",
+                    category=_BRIDGE_GATE_CATEGORY.get(category, category),
+                    # Block filtering keeps concise facts ("Use tabs"); the
+                    # bridge must not re-apply the 20-character prose floor.
+                    check_length=False,
+                )
+                if reason:
+                    logger.debug("Skipped block bridge (%s): %s", reason, clean_line[:80])
                     continue
 
                 # FOR-46: block content reaches this insert without passing

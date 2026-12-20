@@ -2641,3 +2641,34 @@ def test_capture_in_flight_memory_duplicate_restores_evicted_block_entry():
     )
     assert second["status"] == "duplicate"
     assert content.strip() in (get_context_block("user_preferences", user, get_current_account_id()) or "")
+
+
+def test_context_block_update_reports_only_low_signal_lines():
+    """The dropped count names items the gate removed, not blank lines it trimmed."""
+    user_id = f"context_block_gate_{datetime.now(UTC).timestamp()}"
+    db_path = _temp_db_path()
+    content = "\n\n## Active work\n\n- Should we rewrite the parser for speed?\n- need to fix the forwarder\n\n"
+
+    with _patched_context_block_storage(db_path):
+        updated = _decode_json_result(
+            manage_context_blocks(
+                ManageContextBlocksParams(
+                    options=ContextBlockAction(action="update", label="pending_items", content=content),
+                    user_id=user_id,
+                )
+            )
+        )
+        assert updated["ok"] is True
+        assert updated["message"] == "Updated block 'pending_items' (1 low-signal line(s) dropped)"
+
+        fetched = _decode_json_result(
+            manage_context_blocks(
+                ManageContextBlocksParams(
+                    options=ContextBlockAction(action="get", label="pending_items"),
+                    user_id=user_id,
+                )
+            )
+        )
+        assert "Should we" not in fetched["content"]
+        assert "## Active work" in fetched["content"]
+        assert "need to fix the forwarder" in fetched["content"]

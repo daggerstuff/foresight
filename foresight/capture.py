@@ -13,6 +13,7 @@ The pipeline (CapturePipeline.run) is:
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import logging
@@ -250,6 +251,217 @@ _CATEGORY_PATTERNS: dict[str, tuple[list[re.Pattern], dict[str, Any]]] = {
 }
 
 # ---------------------------------------------------------------------------
+# 1b. Low-signal gate
+# ---------------------------------------------------------------------------
+
+# Text that only exists because a transcript was quoted, compacted or already
+# captured. Storing it turns the brain into a transcript archive: the extractor
+# re-matches its own output and compaction boilerplate forever.
+_LOW_SIGNAL_MARKERS = (
+    "out-of-band user message",
+    "topic overlap with the summary",
+    "begin of context summary",
+    "[auto-captured/",
+    "[pending_items]",
+    "[session_patterns]",
+    "session: local-",
+    "hot files:",
+)
+
+# Opening lines of chat, not statements about the work. They carry a modal verb
+# often enough ("you're right, we should…") to be extracted as pending items.
+_CONVERSATIONAL_FILLER = re.compile(
+    r"^\s*[)\-*>\s]*(?:you'?re right|i'?m not going to|i am not going to|let me|"
+    r"here'?s|sure thing|got it|okay|thanks|perfect|sounds good|will do)\b",
+    re.IGNORECASE,
+)
+
+# The compaction header itself, which is quoted into the next turn's context and
+# would otherwise be captured verbatim. Matched by regex because the dash between
+# the two halves varies (em dash, en dash, hyphen) across compactions.
+_LOW_SIGNAL_PATTERNS = (re.compile(r"context\s+compaction[^\n]{0,24}reference\s+only", re.IGNORECASE),)
+
+# Second-person prose is the assistant talking *to* the user. It reads like a
+# task ("you should get the PIN prompt") but it is advice, not a commitment.
+_SECOND_PERSON_ADVICE = re.compile(
+    r"\byou(?:'ll|\s+should|\s+need\s+to|\s+must|\s+can\s+now|\s+will\s+want|\s+might\s+want)\b",
+    re.IGNORECASE,
+)
+
+_CODE_FENCE = re.compile(r"^[`~]{3,}[\w+.-]*$")
+
+# Test runners, linters and tracebacks get quoted into the transcript verbatim.
+# A path:line or a `-- Docs:` banner is output, not knowledge.
+_TOOL_OUTPUT = re.compile(
+    r"^\s*(?:--\s*Docs:|tput:|warnings\.warn|Traceback \(most recent|File \"|E\s{3}|"
+    r"[\w./-]+\.py:\d+|[\w./-]+\.py::|={3,}\s|\.{5,}\s*\[\s*\d+%\])"
+)
+
+# An assistant message states durable facts about the *work*: it names a path, a
+# config key, an identifier or a version. Without one of those it is narration
+# about the current run ("Two runs going", "The one real failure is fixed").
+_ASSISTANT_ANCHOR = re.compile(r"`|https?://|/[\w.-]+/|\bv?\d+\.\d+|\b\d{2,}\b")
+# A recipe is a command, so a fenced `git status` has no identifier of its own;
+# the recipe patterns already require code-shaped text. A recipe line can still
+# be a progress report ("Baseline settles it: ..."), so narration applies.
+_ANCHORED_CATEGORIES = frozenset({"decision", "pattern"})
+_NARRATION_CATEGORIES = frozenset({"decision", "pattern", "tool_recipe"})
+
+# Progress reports about the current run. They carry identifiers and numbers, so
+# the anchor rule above lets them through, but they describe a moment that is
+# already over by the time the memory is read. A first-person pronoun is not a
+# progress report on its own: "We decided to use `PostgreSQL`" is a durable
+# decision that happens to open with a pronoun.
+_SESSION_NARRATION = re.compile(
+    r"^\s*[-*\u2022]?\s*(?:two runs|three runs|full suite|"
+    r"baseline|final confirmation|confirmed the run|the one real|still running|next up)\b",
+    re.IGNORECASE,
+)
+
+# Below this, a candidate is a fragment ("Should we?", "go") rather than a fact.
+MIN_CANDIDATE_CHARS = 20
+# Recipes are commands, so the prose floor would reject `git status`.
+MIN_RECIPE_CHARS = 5
+
+# Block writers append the originating session id; keep the fact, drop the tag.
+_SESSION_SUFFIX = re.compile(r"\s*\((?:session|sid)\s*:[^)]*\)\s*$", re.IGNORECASE)
+
+# Nested capture output: a line that already carries a block label or an
+# auto-captured prefix is a re-ingest of something the brain already holds.
+_NESTED_BLOCK_PREFIX = re.compile(
+    r"^\s*\[(?:pending_items|session_patterns|user_preferences|auto-captured/[^\]]+)\]\s*"
+    r"(?:-\s*\[\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\]\s*)?",
+    re.IGNORECASE,
+)
+
+# Block lines are markdown bullets stamped with the time they were written
+# ("- [2026-12-20 07:06] fix the forwarder"). The stamp defeats content-hash
+# dedupe, so the same fact gets stored once per capture run. Only a full
+# date-and-time stamp is metadata: a bracketed label ("- [UI] ...") or a
+# date-only note is content and survives; the bullet marker is formatting.
+_BULLET_PREFIX = re.compile(r"^\s*[-*\u2022]\s+")
+_BULLET_TIMESTAMP = re.compile(r"^\[\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\]\s*")
+
+# A pending item has to name something to do. Without this, any sentence with a
+# modal verb ("you're right, we should…") lands in the pending block.
+_PENDING_ACTION = re.compile(
+    r"\b(?:need|todo|fix|add|check|verify|implement|update|send|build|run|test|install|"
+    r"follow[\s-]+up|migrate|review|clean|remove|delete|rename|write|draft|submit|finish|"
+    r"wire|patch|deploy|configure|create|revert|commit|push|merge|investigate|waiting\s+on|"
+    r"blocked\s+on|awaiting)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_candidate(text: str) -> str:
+    """Strip session suffixes and nested capture prefixes from a candidate line."""
+    cleaned = _NESTED_BLOCK_PREFIX.sub("", (text or "").strip())
+    cleaned = _BULLET_PREFIX.sub("", cleaned).strip()
+    cleaned = _BULLET_TIMESTAMP.sub("", cleaned).strip()
+    return _SESSION_SUFFIX.sub("", cleaned).strip()
+
+
+def low_signal_reason(
+    content: str,
+    role: str = "user",
+    category: str = "",
+    check_length: bool = True,
+    hard_only: bool = False,
+) -> str:
+    """Return why *content* must not become a memory, or ``""`` to keep it.
+
+    The extractor matches modal verbs (``should``/``must``/``need to``) anywhere
+    in a message, so without this gate every sentence of advice the assistant
+    writes lands in the brain as a pending item.
+
+    ``hard_only`` keeps only the checks that are junk in every context
+    (transcript artifacts and tool output), which is what a continuation line
+    of an accepted block item still has to pass.
+    """
+    raw = (content or "").strip()
+    nested = _NESTED_BLOCK_PREFIX.match(raw)
+    text = normalize_candidate(raw)
+    lowered = text.lower()
+    artifact = next((marker for marker in _LOW_SIGNAL_MARKERS if marker in lowered), "")
+    pattern = next((p for p in _LOW_SIGNAL_PATTERNS if p.search(text)), None)
+    min_chars = MIN_RECIPE_CHARS if category == "tool_recipe" else MIN_CANDIDATE_CHARS
+    checks: list[tuple[bool, str, bool]] = [
+        (check_length and len(text) < min_chars, "too short", False),
+        (nested is not None, "transcript artifact (nested capture output)", True),
+        (bool(artifact), f"transcript artifact ({artifact.strip()})", True),
+        (pattern is not None, f"transcript artifact ({pattern.pattern[:24] if pattern else ''})", True),
+        (bool(_TOOL_OUTPUT.match(text)), "tool output, not knowledge", True),
+        (bool(_CONVERSATIONAL_FILLER.match(text)), "conversational filler", False),
+        (
+            role != "user" and category in _ANCHORED_CATEGORIES and not _ASSISTANT_ANCHOR.search(text),
+            "assistant narration without an identifier",
+            False,
+        ),
+        (
+            role != "user" and category in _NARRATION_CATEGORIES and bool(_SESSION_NARRATION.match(text)),
+            "session progress report",
+            False,
+        ),
+        (role != "user" and bool(_SECOND_PERSON_ADVICE.search(text)), "second-person advice, not a commitment", False),
+        (category == "pending_item" and text.endswith("?"), "question, not a commitment", False),
+        (category == "pending_item" and not _PENDING_ACTION.search(text), "no action verb", False),
+    ]
+    return next((reason for hit, reason, hard in checks if hit and (hard or not hard_only)), "")
+
+
+# Blocks the model writes prose into and that feed prompts + the memory bridge.
+# Guidance and project context are excluded: they are curated, not accumulated.
+_FILTERED_BLOCKS = frozenset({"pending_items", "session_patterns", "user_preferences"})
+
+# Block labels are storage names; the capture gate speaks extractor categories,
+# and the bridge uses the same mapping when it ingests these lines.
+_BLOCK_GATE_CATEGORY = {
+    "pending_items": "pending_item",
+    "session_patterns": "pattern",
+    "user_preferences": "preference",
+}
+
+
+def filter_block_content(content: str, label: str) -> str:
+    """Drop low-signal lines from model-written block content.
+
+    Returns *content* unchanged for blocks that are curated rather than
+    accumulated. Blank lines and headings survive; junk lines do not.
+    """
+    if label not in _FILTERED_BLOCKS or not content:
+        return content
+    # Headings are block structure, not items, so they are kept without the
+    # item rules.
+    category = _BLOCK_GATE_CATEGORY[label]
+    kept: list[str] = []
+    keep_continuation = False
+    for line in content.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            kept.append(line)
+            keep_continuation = False
+            continue
+        continuation = line[:1].isspace() and keep_continuation and not _BULLET_PREFIX.match(line)
+        if continuation:
+            # An indented continuation belongs to the item above it: it keeps
+            # the item-rule exemption, but still has to be free of transcript
+            # artifacts and tool output. A dropped continuation leaves the
+            # parent item open for the lines that follow it.
+            reason = low_signal_reason(line, role="assistant", category=category, check_length=False, hard_only=True)
+            if reason:
+                logger.debug("Dropped block line from %s: %s", label, line.strip()[:80])
+                continue
+            kept.append(line)
+            continue
+        if low_signal_reason(line, role="assistant", category=category, check_length=False):
+            logger.debug("Dropped block line from %s: %s", label, line.strip()[:80])
+            keep_continuation = False
+            continue
+        kept.append(line)
+        keep_continuation = True
+    return "\n".join(kept).strip()
+
+
+# ---------------------------------------------------------------------------
 # 1. SessionClassifier
 # ---------------------------------------------------------------------------
 
@@ -338,13 +550,35 @@ class MemoryExtractor:
                 continue
 
             raw_event_id = raw_event_ids[idx] if raw_event_ids and idx < len(raw_event_ids) else None
+            role = (msg.get("role") or "user").lower()
+            spans = cls._line_spans(content)
+            opening_fences = cls._opening_fences(content)
 
             for category, (patterns, config) in _CATEGORY_PATTERNS.items():
+                matched = False
                 for pattern in patterns:
-                    match = pattern.search(content)
-                    if match:
+                    # A rejected first occurrence must not hide a valid later one:
+                    # "Fixed the temporary failure.\nFixed `auth.py` to enforce
+                    # tenant isolation." keeps the second line.
+                    for match in pattern.finditer(content):
                         # Use the matching line as candidate content (first sentence / line)
-                        line = cls._extract_line(content, match.start())
+                        raw_line = cls._extract_line(content, match.start(), spans, opening_fences)
+                        if not raw_line:
+                            continue
+                        if _NESTED_BLOCK_PREFIX.match(raw_line.strip()):
+                            logger.debug(
+                                "Skipped %s candidate (nested capture output): %s",
+                                category,
+                                raw_line[:80],
+                            )
+                            continue
+                        line = normalize_candidate(raw_line)
+
+                        # Drop fragments, quoted transcripts and advice aimed at the user.
+                        reason = low_signal_reason(line, role=role, category=category)
+                        if reason:
+                            logger.debug("Skipped %s candidate (%s): %s", category, reason, line[:80])
+                            continue
 
                         # Inline dedup for same-pass
                         dedup_key = f"{category}:{_content_hash(line)}"
@@ -364,25 +598,64 @@ class MemoryExtractor:
                                 raw_event_id=raw_event_id,
                             )
                         )
+                        matched = True
+                        break  # first accepted occurrence per category per message
+                    if matched:
                         break  # first pattern match per category per message
 
         return candidates
 
-    @classmethod
-    def _extract_line(cls, text: str, pos: int) -> str:
-        """Extract the line/sentence around position *pos*."""
-        before = text[:pos]
-        m_before = list(re.finditer(r"(?:\.\s+|\n+)", before))
-        start = m_before[-1].end() if m_before else 0
+    _LINE_DELIMITER = re.compile(r"(?:\.\s+|\n+)")
+    _FENCE_LINE = re.compile(r"^[ \t]*([`~]{3,})[^\n]*$", re.MULTILINE)
 
-        after = text[pos:]
-        m_after = re.search(r"(?:\.\s+|\n+|$)", after)
-        end = pos + (m_after.start() if m_after else len(after))
+    @classmethod
+    def _line_spans(cls, text: str) -> list[tuple[int, int]]:
+        """Split *text* into sentence/line spans once per message."""
+        spans: list[tuple[int, int]] = []
+        start = 0
+        for match in cls._LINE_DELIMITER.finditer(text):
+            spans.append((start, match.start()))
+            start = match.end()
+        spans.append((start, len(text)))
+        return spans
+
+    @classmethod
+    def _opening_fences(cls, text: str) -> set[int]:
+        """Positions of opening fence markers, alternating from the first."""
+        positions = [match.start(1) for match in cls._FENCE_LINE.finditer(text)]
+        return set(positions[::2])
+
+    @classmethod
+    def _extract_line(
+        cls,
+        text: str,
+        pos: int,
+        spans: list[tuple[int, int]] | None = None,
+        opening_fences: set[int] | None = None,
+    ) -> str:
+        """Extract the line/sentence around position *pos*."""
+        if spans is None:
+            spans = cls._line_spans(text)
+        index = bisect.bisect_right(spans, (pos, len(text) + 1)) - 1
+        start, end = spans[max(index, 0)]
 
         if end < len(text) and text[end] == ".":
             end += 1
 
         line = text[start:end].strip()
+        if _CODE_FENCE.match(line):
+            if opening_fences is None:
+                opening_fences = cls._opening_fences(text)
+            if pos not in opening_fences:
+                return ""
+            cursor = end
+            while cursor < len(text) and text[cursor] in "\n\r":
+                cursor += 1
+            newline = text.find("\n", cursor)
+            following = text[cursor : newline if newline != -1 else len(text)].strip()
+            if not following or _CODE_FENCE.match(following):
+                return ""
+            line = following
         if len(line) > HEADLINE_MAX_CHARS:
             line = line[: HEADLINE_MAX_CHARS - len(ELLIPSIS)] + ELLIPSIS
         return line
