@@ -1,0 +1,118 @@
+plugins/sdk/typescript/src/index.ts
+  s_5f7aa124f48f64::t_49ff4e5a74c8ad 506-507,530-532,535,584
+  s_5f7aa124f48f64::t_be3de8346158ef 804-805,818-819,827-828
+  s_5f7aa124f48f64::t_80a6b09bdca732 613-614,622
+  s_5f7aa124f48f64::t_9492ff49a0118b 677,680-682
+plugins/copilot/hook.js
+  s_5f7aa124f48f64::t_35ba3165646127 213-258,262-263,267,303-307,330-334
+  s_5f7aa124f48f64::t_e19c4732903774 10-16,18
+  s_5f7aa124f48f64::t_0fdbc05c1952b1 70-96,107,114,130
+  s_5f7aa124f48f64::t_5844e51ada18dc 2
+plugins/mastracode/src/client.ts
+  s_5f7aa124f48f64::t_f0196dc7fe888f 47-48
+foresight/plugin_conformance.py
+  s_5f7aa124f48f64::t_d28654d28f0ce6 323-328
+  s_5f7aa124f48f64::t_9c59c96ab95709 342-349
+  s_5f7aa124f48f64::t_96dfcc8b829294 403,426
+plugins/codex/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_c969bdc2ee5247 30,366-370,373-381,383-386
+  s_5f7aa124f48f64::t_e4087a03040947 608
+plugins/copilot/foresight.plugin.json
+  s_5f7aa124f48f64::t_5844e51ada18dc 6
+plugins/gemini/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_6611e3fa65fc4f 295-303,305-356
+  s_5f7aa124f48f64::t_739be42adce5d9 698-700
+  s_5f7aa124f48f64::t_c969bdc2ee5247 30,402-406,409-417,419-422
+  s_5f7aa124f48f64::t_8c136f256e1a81 304
+plugins/opencode/autoinject.js
+  s_5f7aa124f48f64::t_dc38a36c98b93e 426
+  s_5f7aa124f48f64::t_f5ec390fb3462b 204-206,210-212,220-221,229,252-277,286-287,289-304
+  s_5f7aa124f48f64::t_ef7f937677ab51 288,305-307,309-345
+  s_5f7aa124f48f64::t_1fe8047bceebf7 76-80,84-111,124,131
+  s_5f7aa124f48f64::t_574915a727338a 522-528,534,539-542,552
+plugins/sdk/python/tests/test_plugin_sdk.py
+  s_5f7aa124f48f64::t_abc062f364b015 852,895
+  s_5f7aa124f48f64::t_8664c1abe64a36 722-735
+  s_5f7aa124f48f64::t_86da2a286cd1e5 795-799
+plugins/mastracode/src/processor.ts
+  s_5f7aa124f48f64::t_4e3359f3850186 9,172-180,201-209,289-292,295-305
+plugins/gemini/foresight.plugin.json
+  s_5f7aa124f48f64::t_1e121e21768baa 6,13-23,26-29,52-54,61-63,77-79,86-88,109-113,123-130
+plugins/mastracode/src/tools.ts
+  s_5f7aa124f48f64::t_f9718eb52e44ec 225,245
+plugins/mastracode/package.json
+  s_5f7aa124f48f64::t_f9718eb52e44ec 3
+plugins/ohmypi/install_support.py
+  s_5f7aa124f48f64::t_526a544373094a 17-18
+plugins/copilot/install.sh
+  s_5f7aa124f48f64::t_6e97cc2e183b61 34-39
+  s_5f7aa124f48f64::t_a5cd1f378be994 95-101,103,108-109,133,138-139
+plugins/ohmypi/extension.ts
+  s_5f7aa124f48f64::t_eb7d6400d63730 71-75,79-105,118,125
+  s_5f7aa124f48f64::t_cb61f8ad1dac22 159-163,180
+  s_5f7aa124f48f64::t_147e3584918caf 241-244,273,275,288-299,326-331
+plugins/opencode/install.sh
+  s_5f7aa124f48f64::t_d129b5329b03fd 94-100,102,107-108
+  s_5f7aa124f48f64::t_6e97cc2e183b61 33-38
+plugins/claude/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_80eca5e2893ac2 482-515,517-536
+  s_5f7aa124f48f64::t_f4b9cf20b1b97a 946-950,952-953,955-956,958-959,961-962
+  s_5f7aa124f48f64::t_da0f848c5322f1 715-729,732-735
+  s_5f7aa124f48f64::t_c969bdc2ee5247 12,459-464,467-475,477-480
+  s_5f7aa124f48f64::t_ca062757e84dec 481
+plugins/ohmypi/install.sh
+  s_5f7aa124f48f64::t_6e97cc2e183b61 34-39
+  s_5f7aa124f48f64::t_d129b5329b03fd 94-100,102,107-108
+plugins/opencode/install_support.py
+  s_5f7aa124f48f64::t_442feccb87cd53 8,82
+  s_5f7aa124f48f64::t_8448031b9acfde 16-62,66,68-75,80-81,83,93-94
+plugins/copilot/hooks.json
+  s_5f7aa124f48f64::t_14c886f31b6fa8 7-8,12,15-16,23-24
+plugins/sdk/python/foresight_plugin_sdk.py
+  s_5f7aa124f48f64::t_26f51efe8982af 1038,1041-1043,1065-1074,1077,1079-1083
+  s_5f7aa124f48f64::t_0544951b66cbda 525-527
+  s_5f7aa124f48f64::t_0738bc810a7378 694-696,710-711
+  s_5f7aa124f48f64::t_a06b023b1dba43 480-481,483
+  s_5f7aa124f48f64::t_64d433cc63eba2 745,747
+  s_5f7aa124f48f64::t_70c9c0bdb93a51 482
+  s_5f7aa124f48f64::t_234d5175439b26 814,816-819,821-826
+plugins/codex/foresight.plugin.json
+  s_5f7aa124f48f64::t_1e121e21768baa 6,13-22,25-28,91-95,105-112
+plugins/hermes/__init__.py
+  s_5f7aa124f48f64::t_43b4b8b6f9cd7a 358,379,391,404
+  s_5f7aa124f48f64::t_37de536c7bf9fa 173-175
+  s_5f7aa124f48f64::t_b4190c7e767fec 724,739,769-778
+  s_5f7aa124f48f64::t_f74aad67455e79 170-172,176-187,189-191,195-198,202,206-212
+  s_5f7aa124f48f64::t_99459afd85c0a4 779
+plugins/hermes/cli.py
+  s_5f7aa124f48f64::t_beb0c0328c0fbb 334,342,346-362,366,369-374
+plugins/mastracode/src/index.ts
+  s_5f7aa124f48f64::t_f9718eb52e44ec 32
+tests/test_gated_recall.py
+  s_5f7aa124f48f64::t_fb02ac118e16d4 297-301,309
+plugins/copilot/install_support.py
+  s_5f7aa124f48f64::t_8db89f5a7b1b3f 2,4,18-19,38-53,56
+plugins/copilot/README.md
+  s_5f7aa124f48f64::t_5844e51ada18dc 4,38
+  s_5f7aa124f48f64::t_b0f32307b72e69 28-31
+plugins/README.md
+  s_5f7aa124f48f64::t_5844e51ada18dc 113-114
+plugins/sdk/typescript/tests/index.test.ts
+  s_5f7aa124f48f64::t_0fd5fd7270e388 648-662,685
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b1feaebfb57bda76203b4df78e7c71979513825f",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
