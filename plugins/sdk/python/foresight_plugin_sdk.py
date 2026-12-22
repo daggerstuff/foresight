@@ -1110,8 +1110,9 @@ class ForesightClient:
             return 0
         # Only flush captures belonging to this endpoint + lane; leave others
         # for the client that owns them. Legacy unscoped entries are flushed.
-        entries = [e for e in all_entries if e.get("_scope") in (None, "", my_scope)]
-        others = [e for e in all_entries if e.get("_scope") not in (None, "", my_scope)]
+        # Only flush captures owned by this endpoint + lane. Entries for another
+        # scope (or unscoped legacy entries) are retained untouched.
+        entries = [e for e in all_entries if e.get("_scope") == my_scope]
         if not entries:
             return 0
         delivered = 0
@@ -1130,7 +1131,7 @@ class ForesightClient:
             concurrent = [
                 entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
             ]
-            remaining = undelivered + others + concurrent
+            remaining = undelivered + concurrent
             if remaining:
                 parent = os.path.dirname(cache_path)
                 if parent:

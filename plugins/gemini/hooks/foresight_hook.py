@@ -318,51 +318,86 @@ def _cache_pop():
     return entries
 
 
+def _cache_scope():
+    """Scope tag matching the SDK's endpoint|lane format."""
+    return f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"
+
+
+def _cache_read_all():
+    """Read the whole cache without removing it."""
+    if not os.path.exists(CACHE_PATH):
+        return []
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return []
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries
+
+
+def _send_cached_entry(entry):
+    """POST one cached entry; True on a 2xx response."""
+    session = str(entry.get("session_id") or "gemini-session")
+    text = str(entry.get("text") or "").strip()
+    kind = str(entry.get("kind") or "")
+    if not text:
+        return False
+    try:
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            status, _ = _post(
+                _rest_url("/session/transcript"),
+                {"session_id": session, "messages": [{"role": "assistant", "content": text[:12000]}]},
+                timeout=12.0,
+            )
+        else:
+            status, _ = _post(
+                _rest_url("/ui/api/capture"),
+                {"text": text[:12000], "session_id": session},
+                timeout=5.0,
+            )
+        return http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
+    except Exception:
+        return False
+
+
 def _flush_inline():
     """Drain the cache without the SDK; returns items delivered."""
-    entries = _cache_pop()
+    entries = _cache_read_all()
+    scope = _cache_scope()
     now = time.time()
     delivered = 0
-    undelivered = []
+    remaining = []
     for entry in entries:
+        # Leave entries owned by another endpoint/lane (or unscoped legacy) alone.
+        if entry.get("_scope") != scope:
+            remaining.append(entry)
+            continue
         try:
             ts = float(entry.get("ts") or 0)
         except (TypeError, ValueError):
             ts = 0
         if ts and now - ts > 72 * 3600:
             continue
-        session = str(entry.get("session_id") or "gemini-session")
-        text = str(entry.get("text") or "").strip()
-        kind = str(entry.get("kind") or "")
-        if not text:
-            continue
-        ok = False
-        try:
-            if kind in ("precompact", "stop", "session-end", "postcompact"):
-                status, _ = _post(
-                    _rest_url("/session/transcript"),
-                    {"session_id": session, "messages": [{"role": "assistant", "content": text[:12000]}]},
-                    timeout=12.0,
-                )
-            else:
-                status, _ = _post(
-                    _rest_url("/ui/api/capture"),
-                    {"text": text[:12000], "session_id": session},
-                    timeout=5.0,
-                )
-            ok = http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
-        except Exception:
-            ok = False
-        if ok:
+        if _send_cached_entry(entry):
             delivered += 1
         else:
-            undelivered.append(entry)
-    # Preserve entries appended by another hook during delivery.
-    if undelivered:
+            remaining.append(entry)
+    if remaining:
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(CACHE_PATH, "w", encoding="utf-8") as handle:
-            for entry in undelivered:
+            for entry in remaining:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    else:
+        with suppress(OSError):
+            os.remove(CACHE_PATH)
     return delivered
 
 

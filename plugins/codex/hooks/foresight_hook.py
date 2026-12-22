@@ -694,6 +694,29 @@ def _send_cached_entry(entry):
         return False
 
 
+def _flush_entry(line, scope, now):
+    """Classify one cache line: 'delivered', 'keep' (retain), or 'drop' (expired)."""
+    try:
+        entry = json.loads(line)
+    except (ValueError, TypeError):
+        return "drop"
+    # Leave entries owned by another endpoint/lane (or unscoped legacy) alone.
+    if entry.get("_scope") != scope:
+        return "keep"
+    try:
+        ts = float(entry.get("ts") or 0)
+    except (TypeError, ValueError):
+        ts = 0
+    if ts and now - ts > 72 * 3600:
+        return "drop"
+    return "delivered" if _send_cached_entry(entry) else "keep"
+
+
+def _cache_scope():
+    """Scope tag matching the SDK's endpoint|lane format."""
+    return f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"
+
+
 def _flush_inline():
     """Drain the cache without the SDK; returns items delivered."""
     if not os.path.exists(CACHE_PATH):
@@ -706,24 +729,16 @@ def _flush_inline():
     now = time.time()
     delivered = 0
     undelivered = []
+    scope = _cache_scope()
     # Every original line is excluded from the "concurrent" set, including
     # expired ones, so TTL eviction actually removes them.
     original_lines = {line.strip() for line in lines}
     for line in lines:
-        try:
-            entry = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        try:
-            ts = float(entry.get("ts") or 0)
-        except (TypeError, ValueError):
-            ts = 0
-        if ts and now - ts > 72 * 3600:
-            continue
-        if _send_cached_entry(entry):
+        outcome = _flush_entry(line, scope, now)
+        if outcome == "delivered":
             delivered += 1
-        else:
-            undelivered.append(entry)
+        elif outcome == "keep":
+            undelivered.append(json.loads(line))
     # Preserve entries another hook appended during delivery.
     try:
         with open(CACHE_PATH, encoding="utf-8") as handle:
