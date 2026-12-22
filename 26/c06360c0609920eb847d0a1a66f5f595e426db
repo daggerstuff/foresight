@@ -1,0 +1,34 @@
+plugins/opencode/autoinject.js
+  s_5f7aa124f48f64::t_abe5cfe608afc4 446,544-565,593-600,603
+plugins/sdk/typescript/src/index.ts
+  s_5f7aa124f48f64::t_4a1c4190bd6f32 620
+plugins/opencode/install.sh
+  s_5f7aa124f48f64::t_bf4fd2f293a445 164
+plugins/ohmypi/README.md
+  s_5f7aa124f48f64::t_bcbf7e3e28cc9a 25-27
+plugins/sdk/python/foresight_plugin_sdk.py
+  s_5f7aa124f48f64::t_bcbf7e3e28cc9a 1126-1128
+plugins/copilot/hook.js
+  s_5f7aa124f48f64::t_4914bd29739873 15,19,267,269-298,304-325,338,380,393
+plugins/hermes/cli.py
+  s_5f7aa124f48f64::t_bcbf7e3e28cc9a 410-415
+plugins/codex/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_efa224ce4b0527 705,717,722-731,734,742-746
+  s_5f7aa124f48f64::t_553cdc663da47c 747-748
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "26c06360c0609920eb847d0a1a66f5f595e426db",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
