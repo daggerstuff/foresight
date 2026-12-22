@@ -4,6 +4,7 @@ import {
   laneArgs,
   loadCredentials,
   mcpCall,
+  scrubSecrets,
   type ForesightClientConfig,
 } from './client.js'
 
@@ -83,7 +84,7 @@ export function createForesightTools(config?: ForesightClientConfig) {
         'manage_memories',
         {
           action: 'store',
-          content,
+          content: scrubSecrets(content),
           category: category ?? 'decision',
           importance: importance ?? 0.9,
           scope: mapScope(scope),
@@ -210,6 +211,91 @@ export function createForesightTools(config?: ForesightClientConfig) {
     },
   })
 
+  const reflectTool = createTool({
+    id: 'foresight_reflect',
+    description:
+      'Synthesize a cited answer across stored memories for a strategic or background question.',
+    inputSchema: z.object({
+      question: z.string().describe('Question or topic to synthesize an answer for'),
+    }),
+    execute: async ({ question }) => {
+      const credentials = await loadCredentials(config)
+      const res = await mcpCall(
+        'reflect',
+        { question: scrubSecrets(question), ...laneArgs(credentials) },
+        config,
+        credentials,
+      )
+      if (res === null) {
+        return {
+          error:
+            'Failed to reflect: Foresight MCP server call failed or timed out.',
+        }
+      }
+      return { answer: res }
+    },
+  })
+
+  const temporalTool = createTool({
+    id: 'foresight_temporal',
+    description:
+      'Query memories by time window, trend, or bitemporal point-in-time (as_of).',
+    inputSchema: z.object({
+      window: z.enum(['today', 'week', 'month', 'year']).optional(),
+      trend: z.enum(['strengthening', 'stable', 'weakening', 'stale']).optional(),
+      as_of: z.string().optional().describe('ISO-8601 instant for point-in-time reconstruction'),
+      category: z.string().optional(),
+      limit: z.number().optional().default(10),
+    }),
+    execute: async ({ window, trend, as_of, category, limit }) => {
+      const credentials = await loadCredentials(config)
+      const res = await mcpCall(
+        'query_memories_temporal',
+        {
+          ...(window ? { window } : {}),
+          ...(trend ? { trend } : {}),
+          ...(as_of ? { as_of } : {}),
+          ...(category ? { category } : {}),
+          limit: limit ?? 10,
+          ...laneArgs(credentials),
+        },
+        config,
+        credentials,
+      )
+      if (res === null) {
+        return {
+          error:
+            'Failed to query temporal memories: Foresight MCP server call failed or timed out.',
+        }
+      }
+      return { memories: res }
+    },
+  })
+
+  const forgetTool = createTool({
+    id: 'foresight_forget',
+    description: 'Delete a specific memory from Foresight by ID.',
+    inputSchema: z.object({
+      memory_id: z.string().describe('Memory ID to delete'),
+    }),
+    execute: async ({ memory_id }) => {
+      const credentials = await loadCredentials(config)
+      const res = await mcpCall(
+        'manage_memories',
+        { action: 'delete', memory_id, ...laneArgs(credentials) },
+        config,
+        credentials,
+      )
+      if (res === null) {
+        return {
+          error:
+            'Failed to delete memory: Foresight MCP server call failed or timed out.',
+        }
+      }
+      return { result: res }
+    },
+  })
+
   const systemStatusTool = createTool({
     id: 'foresight_system_status',
     description:
@@ -233,6 +319,9 @@ export function createForesightTools(config?: ForesightClientConfig) {
     foresight_search_memories: { tool: searchMemoriesTool },
     foresight_get_context_blocks: { tool: getContextBlocksTool },
     foresight_update_context_block: { tool: updateContextBlockTool },
+    foresight_reflect: { tool: reflectTool },
+    foresight_temporal: { tool: temporalTool },
+    foresight_forget: { tool: forgetTool },
     foresight_system_status: { tool: systemStatusTool },
   }
 }

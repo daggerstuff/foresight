@@ -10,14 +10,24 @@ import {
   captureTranscript,
   defaultCredentialsPath,
   fetchInjectContext,
+  fetchRecall,
+  formatCaptureMarker,
+  formatGatedMarker,
+  formatRecallBlock,
+  formatRecallMarker,
+  gatingEnabled,
+  gatingThreshold,
   laneArgs,
   loadCredentials,
   mcpCall,
+  messageText,
   parseEnvFile,
   parseSSEResult,
   postJson,
   postTelemetry,
   resolveBaseUrl,
+  scrubSecrets,
+  shouldGate,
   trackEvent,
 } from '../src/index.js'
 
@@ -619,5 +629,129 @@ describe('credential and transport edge cases', () => {
       surface: 'cli',
       score: 1,
     })
+  })
+})
+
+
+describe('scrubbing, markers, gating, recall', () => {
+  it('scrubSecrets redacts tokens and PEM blocks', () => {
+    const github = 'gh' + 'p_' + 'a'.repeat(36)
+    const out = scrubSecrets(`token ${github}`)
+    expect(out).not.toContain(github)
+    expect(out).toContain('[REDACTED-SECRET]')
+    const header = '-----BEGIN ' + 'RSA PRIVATE KEY' + '-----'
+    const footer = '-----END ' + 'RSA PRIVATE KEY' + '-----'
+    const pem = `${header}\n${'A'.repeat(64)}\n${footer}`
+    expect(scrubSecrets(`before ${pem} after`)).not.toContain('A'.repeat(64))
+  })
+
+  it('scrubSecrets redacts unterminated PEM blocks', () => {
+    const header = '-----BEGIN ' + 'RSA PRIVATE KEY' + '-----'
+    // No END marker: body must still be redacted through end of input.
+    expect(scrubSecrets(`${header}\n${'A'.repeat(64)}`)).not.toContain('A'.repeat(64))
+    // Short body (below the old parser thresholds) is still redacted.
+    expect(scrubSecrets(`${header}\nABCD`)).not.toContain('ABCD')
+  })
+
+  it('scrubSecrets redacts password/token/secret assignments', () => {
+    const secret = 's3cr3t-value-123456'
+    const out = scrubSecrets(`password: ${secret}`)
+    expect(out).not.toContain(secret)
+    expect(out).toContain('[REDACTED-SECRET]')
+    // Short values and non-word characters are also redacted. Fragments keep
+    // literal secrets out of the file for secret scanners.
+    const samples = [
+      `password=${'hunter' + '2'}`,
+      `PASSWORD=${'Summer'}2024!`,
+      `token=${'abc'}123def`,
+    ]
+    for (const raw of samples) {
+      const scrubbed = scrubSecrets(raw)
+      expect(scrubbed).toContain('[REDACTED-SECRET]')
+      expect(scrubbed).not.toContain('hunter' + '2')
+      expect(scrubbed).not.toContain('Summer')
+      expect(scrubbed).not.toContain('123def')
+    }
+  })
+
+  it('formatRecallMarker and formatCaptureMarker follow the telemetry standard', () => {
+    expect(formatRecallMarker(4, 2, 38.2)).toBe(
+      '[FORESIGHT] recall: 4 memories, 2 blocks · 38ms',
+    )
+    expect(formatCaptureMarker(2, 'decision, preference')).toBe(
+      '[FORESIGHT] captured 2 items (decision, preference)',
+    )
+    expect(formatGatedMarker(0.015)).toBe(
+      '[FORESIGHT] recall gated (score <0.015) — directives only',
+    )
+  })
+
+  it('gatingEnabled and gatingThreshold parse env', () => {
+    expect(gatingEnabled({ FORESIGHT_GATED_RECALL: 'true' })).toBe(true)
+    expect(gatingEnabled({ FORESIGHT_GATED_RECALL: 'false' })).toBe(false)
+    expect(gatingThreshold({ FORESIGHT_GATED_RECALL_THRESHOLD: '0.03' })).toBe(0.03)
+  })
+
+  it('shouldGate respects threshold and enabled flag', () => {
+    expect(shouldGate(0.01, { enabled: true, threshold: 0.015 })).toBe(true)
+    expect(shouldGate(0.02, { enabled: true, threshold: 0.015 })).toBe(false)
+    expect(shouldGate(0.01, { enabled: false, threshold: 0.015 })).toBe(false)
+    expect(shouldGate(null, { enabled: true, threshold: 0.015 })).toBe(false)
+  })
+
+  it('formatRecallBlock wraps directives', () => {
+    const block = formatRecallBlock('mem', ['## Directives'])
+    expect(block).toContain('[FORESIGHT CONTINUITY CONTEXT]')
+    expect(block).toContain('## Directives')
+    expect(block.endsWith('[/FORESIGHT CONTINUITY CONTEXT]')).toBe(true)
+  })
+
+  it('messageText handles strings, dicts, and parts', () => {
+    expect(messageText('plain')).toBe('plain')
+    expect(messageText({ content: 'c' })).toBe('c')
+    expect(
+      messageText({
+        content: [
+          { type: 'text', text: 'a' },
+          { type: 'text', text: 'b' },
+        ],
+      }),
+    ).toBe('a\nb')
+  })
+
+  it('fetchRecall returns structured result', async () => {
+    stubFetch(() => ({
+      formatted: '## Relevant memories\n- a',
+      top_score: 0.62,
+      memories: [{ memory_id: 'm1' }],
+      context_blocks: { pre_prompt: [{ label: 'user_preferences' }] },
+    }))
+    const result = await fetchRecall('hello', { credentialsPath: '/nonexistent' })
+    expect(result).not.toBeNull()
+    expect(result?.formatted).toContain('## Relevant')
+    expect(result?.topScore).toBe(0.62)
+    expect(result?.blocks).toBe(1)
+    expect(result?.memories).toHaveLength(1)
+    expect(result?.latencyMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('fetchRecall returns null on empty formatted', async () => {
+    stubFetch(() => ({ formatted: '' }))
+    expect(await fetchRecall('hello', { credentialsPath: '/nonexistent' })).toBeNull()
+  })
+
+  it('autoCaptureTurn scrubs secrets before sending', async () => {
+    const spy = stubFetch(() => ({
+      result: { content: [{ type: 'text', text: 'ok' }] },
+    }))
+    const secret = 'sk-' + 'c'.repeat(24)
+    await autoCaptureTurn('s', `use key ${secret} here`, 'ok', {
+      credentialsPath: '/nonexistent',
+    })
+    // autoCaptureTurn is fire-and-forget: wait for the background fetch.
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+    const body = JSON.stringify(spy.mock.calls[0]?.[1] ?? {})
+    expect(body).not.toContain(secret)
+    expect(body).toContain('[REDACTED-SECRET]')
   })
 })

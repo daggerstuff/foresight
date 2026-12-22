@@ -294,7 +294,11 @@ def test_storable_fact_lines_across_separate_messages():
 
 
 def test_hook_scrubs_footerless_pem_short_final_line():
-    """A footerless PEM with a short final base64 line must be scrubbed completely."""
+    """A footerless PEM with a short final base64 line must be scrubbed completely.
+
+    Without a matching END marker the scrubber redacts from the BEGIN marker
+    through the end of the text, so truncated key material can never leak.
+    """
     header = "-----BEGIN " + "RSA PRIVATE KEY" + "-----"
     body_line1 = "A" * 64
     body_line2 = "ABCD"
@@ -302,5 +306,5 @@ def test_hook_scrubs_footerless_pem_short_final_line():
     scrubbed = foresight_hook._scrub_secrets(raw)
     assert body_line1 not in scrubbed
     assert body_line2 not in scrubbed
-    assert "trailing" in scrubbed
+    assert "trailing" not in scrubbed
     assert "[REDACTED-SECRET]" in scrubbed

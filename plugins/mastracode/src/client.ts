@@ -10,12 +10,21 @@ export {
   captureText,
   captureTranscript,
   fetchInjectContext,
+  fetchRecall,
+  formatCaptureMarker,
+  formatRecallBlock,
+  formatRecallMarker,
+  gatingEnabled,
+  gatingThreshold,
   laneArgs,
   loadCredentials,
   mcpCall,
   parseSSEResult,
   postJson,
   postTelemetry,
+  scrubSecrets,
+  shouldGate,
+  trackEvent,
 } from '../../sdk/typescript/src/index.js'
 export type {
   ForesightClientConfig,
@@ -35,8 +44,8 @@ export async function autoCaptureTurn(
   userMessage: string,
   assistantMessage: string,
   config: ForesightClientConfig = {},
-): Promise<void> {
-  await sdkAutoCaptureTurn(sessionId, userMessage, assistantMessage, {
+): Promise<boolean> {
+  return sdkAutoCaptureTurn(sessionId, userMessage, assistantMessage, {
     sessionFallback: MASTRACODE_SESSION_FALLBACK,
     ...config,
   })

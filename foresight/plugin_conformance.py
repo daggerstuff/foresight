@@ -32,6 +32,7 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -223,11 +224,12 @@ def _check_sdk_adoption(plugin_dir: Path, manifest: plugin_manifest.PluginManife
 
 def _hook_artifacts(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> list[Path]:
     # Only files the plugin directory ships can be executed; an install-time copy exists
-    # at its destination after install.sh runs, never in the checkout.
+    # at its destination after install.sh runs, never in the checkout. Python hooks run
+    # under sys.executable; .js hooks run under node (fail-safe: no node means skip).
     paths = [
         plugin_dir / a.path
         for a in manifest.artifacts
-        if a.type == plugin_manifest.ArtifactType.HOOK and a.path.endswith(".py")
+        if a.type == plugin_manifest.ArtifactType.HOOK and a.path.endswith((".py", ".js"))
     ]
     return [path for path in paths if path.is_file()]
 
@@ -238,16 +240,35 @@ class HookRun(NamedTuple):
     stderr: str
 
 
+def _node_binary() -> str | None:
+    """Path to ``node`` when available, else ``None`` (JS hook probes are skipped)."""
+
+    return shutil.which("node")
+
+
+def _hook_command(hook: Path) -> list[str] | None:
+    """Interpreter + script for a hook artifact, or ``None`` when no runtime exists."""
+    if hook.suffix == ".py":
+        return [sys.executable, str(hook)]
+    if hook.suffix == ".js":
+        node = _node_binary()
+        return [node, str(hook)] if node else None
+    return None
+
+
 async def _run_hook_async(hook: Path, foresight_url: str, work_dir: Path) -> HookRun:
     env = dict(os.environ)
     env["FORESIGHT_MCP_URL"] = foresight_url
+    env["FORESIGHT_URL"] = foresight_url
     env["XDG_CACHE_HOME"] = str(work_dir / "cache")
     env["XDG_CONFIG_HOME"] = str(work_dir / "config")
     for key in ("FORESIGHT_API_KEY", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID", "FORESIGHT_HOOK_MODE"):
         env.pop(key, None)
+    command = _hook_command(hook)
+    if command is None:
+        raise FileNotFoundError(f"no runtime for {hook.name}")
     process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(hook),
+        *command,
         "prompt",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -272,6 +293,172 @@ def _run_hook(hook: Path, foresight_url: str, work_dir: Path) -> HookRun:
     return asyncio.run(_run_hook_async(hook, foresight_url, work_dir))
 
 
+def _extension_artifacts(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> list[Path]:
+    """JS/TS extension entrypoints (hookless surfaces) the harness can execute."""
+    paths = [
+        plugin_dir / a.path
+        for a in manifest.artifacts
+        if a.type == plugin_manifest.ArtifactType.EXTENSION and a.path.endswith((".js", ".ts"))
+    ]
+    return [path for path in paths if path.is_file()]
+
+
+_EXTENSION_PROBE_JS = """
+import { pathToFileURL } from 'node:url'
+
+const target = process.argv[2]
+const captured = []
+const originalFetch = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  captured.push(String(url))
+  return originalFetch(url, init)
+}
+
+const isTs = target.endsWith('.ts')
+let mod
+try {
+  const url = pathToFileURL(target).href + '?probe=' + Date.now()
+  mod = await import(url)
+} catch (err) {
+  const message = String(err)
+  // Missing host peer dependency (e.g. 'mastracode') or an unbuilt sibling
+  // `.js` re-export means the artifact cannot run in this checkout (SKIP).
+  // Any other import failure is a broken artifact (FAIL).
+  const missing = /Cannot find (?:package|module) '([^']+)'/.exec(message)
+  const specifier = missing ? missing[1] : ''
+  const unbuiltSibling = specifier.endsWith('.js') && specifier.includes('/plugins/')
+  const barePackage = Boolean(specifier) && !specifier.startsWith('.') && !specifier.startsWith('/')
+  const unresolved = message.includes('ERR_MODULE_NOT_FOUND') && (barePackage || unbuiltSibling)
+  console.log(JSON.stringify({ ok: false, skip: unresolved, reason: message }))
+  process.exit(0)
+}
+const plugin = mod.default ?? mod.ForesightAutoInject ?? mod
+if (typeof plugin !== 'function') {
+  console.log(JSON.stringify({ ok: false, skip: true, reason: 'no default export function' }))
+  process.exit(0)
+}
+const handlers = {}
+const fakeApi = { on(event, handler) { handlers[event] = handler } }
+let result
+const looksLikeOmp = isTs && target.includes('ohmypi')
+if (looksLikeOmp) {
+  plugin(fakeApi)
+  if (handlers.before_agent_start) {
+    const returned = await handlers.before_agent_start(
+      {},
+      { sessionId: 'probe', injectContext(t) { result = t } },
+    )
+    if (!result && returned && returned.systemPrompt) {
+      result = Array.isArray(returned.systemPrompt)
+        ? returned.systemPrompt.join(String.fromCharCode(10))
+        : String(returned.systemPrompt)
+    }
+  }
+} else {
+  const hooks = await plugin({})
+  if (hooks && hooks['experimental.chat.system.transform']) {
+    const output = { system: [] }
+    await hooks['experimental.chat.system.transform']({ prompt: 'conformance probe' }, output)
+    result = output.system.join(String.fromCharCode(10))
+  }
+}
+const injected = captured.some((u) => u.includes('/ui/api/inject') || u.includes('/mcp'))
+const ok = Boolean(result && result.includes('[FORESIGHT'))
+console.log(JSON.stringify({ ok, injected, result: String(result || '').slice(0, 200) }))
+"""
+
+
+async def _run_extension_probe(extension: Path, foresight_url: str, work_dir: Path) -> HookRun:
+    node = _node_binary()
+    if node is None:
+        raise FileNotFoundError("node not available")
+    env = dict(os.environ)
+    env["FORESIGHT_MCP_URL"] = foresight_url
+    env["FORESIGHT_URL"] = foresight_url
+    env["XDG_CACHE_HOME"] = str(work_dir / "cache")
+    env["XDG_CONFIG_HOME"] = str(work_dir / "config")
+    for key in ("FORESIGHT_API_KEY", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"):
+        env.pop(key, None)
+    script = work_dir / "probe-extension.mjs"
+    script.write_text(_EXTENSION_PROBE_JS, encoding="utf-8")
+    process = await asyncio.create_subprocess_exec(
+        node,
+        "--experimental-strip-types",
+        str(script),
+        str(extension),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+        cwd=str(work_dir),
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=HOOK_TIMEOUT)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise
+    return HookRun(
+        returncode=process.returncode or 0,
+        stdout=stdout.decode("utf-8", "replace"),
+        stderr=stderr.decode("utf-8", "replace"),
+    )
+
+
+def _probe_extensions(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> list[CheckResult]:
+    """Run JS/TS extension artifacts against the stub server (functional probe only)."""
+    extensions = _extension_artifacts(plugin_dir, manifest)
+    if not extensions:
+        return []
+    if _node_binary() is None:
+        return [CheckResult("functional-extension", SKIP, "node not available")]
+    results: list[CheckResult] = []
+    with tempfile.TemporaryDirectory(prefix="foresight-ext-conformance-") as tmp, _StubServer() as stub:
+        work_dir = Path(tmp)
+        for extension in extensions:
+            rel = extension.relative_to(plugin_dir)
+            stub.reset()
+            try:
+                proc = asyncio.run(_run_extension_probe(extension, stub.base_url, work_dir))
+            except TimeoutError:
+                results.append(CheckResult("functional-extension", FAIL, f"{rel}: timed out"))
+                continue
+            if proc.returncode != 0:
+                results.append(
+                    CheckResult("functional-extension", FAIL, f"{rel}: exit {proc.returncode}: {proc.stderr[:200]}")
+                )
+                continue
+            payload = _parse_json_line(proc.stdout)
+            if payload and payload.get("skip") is True:
+                reason = payload.get("reason", "not an entrypoint")
+                results.append(CheckResult("functional-extension", SKIP, f"{rel}: {reason}"))
+            elif payload and payload.get("ok") and payload.get("injected"):
+                results.append(CheckResult("functional-extension", OK, f"{rel}: inject called, marker emitted"))
+            else:
+                results.append(
+                    CheckResult(
+                        "functional-extension",
+                        FAIL,
+                        f"{rel}: probe={payload!r} stderr={proc.stderr[:160]!r}",
+                    )
+                )
+    return results
+
+
+def _parse_json_line(stdout: str) -> dict[str, Any] | None:
+    for raw_line in reversed(stdout.splitlines()):
+        candidate = raw_line.strip()
+        if not candidate.startswith("{"):
+            continue
+        try:
+            parsed = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
+
+
 def _probe_hooks(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> list[CheckResult]:
     hooks = _hook_artifacts(plugin_dir, manifest)
     if not hooks:
@@ -279,7 +466,7 @@ def _probe_hooks(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> 
             CheckResult(
                 "functional-hook",
                 SKIP,
-                "no runnable Python hook artifact; covered by host-fixture agents (FOR-72+)",
+                "no runnable hook artifact; covered by host-fixture agents (FOR-72+)",
             )
         ]
     results: list[CheckResult] = []
@@ -287,6 +474,9 @@ def _probe_hooks(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> 
         work_dir = Path(tmp)
         for hook in hooks:
             rel = hook.relative_to(plugin_dir)
+            if _hook_command(hook) is None:
+                results.append(CheckResult("functional-hook", SKIP, f"{rel}: node not available"))
+                continue
             stub.reset()
             try:
                 proc = _run_hook(hook, stub.base_url, work_dir)
@@ -343,6 +533,7 @@ def check_plugin(plugin_dir: Path) -> PluginReport:
     report.checks.append(_check_artifacts(plugin_dir, manifest))
     report.checks.append(_check_sdk_adoption(plugin_dir, manifest))
     report.checks.extend(_probe_hooks(plugin_dir, manifest))
+    report.checks.extend(_probe_extensions(plugin_dir, manifest))
     return report
 
 

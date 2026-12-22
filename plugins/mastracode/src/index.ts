@@ -29,7 +29,7 @@ export {
 export default defineMastraCodePlugin({
   id: 'foresight',
   name: 'Foresight Persistent Memory',
-  version: '1.0.0',
+  version: '1.1.0',
   description:
     'Hands-off persistent memory, continuity context injection, and background distillation for Mastra Code.',
 

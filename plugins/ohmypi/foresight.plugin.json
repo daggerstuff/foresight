@@ -1,0 +1,80 @@
+{
+  "specVersion": 1,
+  "name": "Foresight for Oh My Pi (OMP)",
+  "id": "ohmypi",
+  "version": "2.0.0",
+  "description": "Persistent memory for the OMP Pi runtime \u2014 context injection on agent start, transcript capture on agent end, credential scrubbing, and benefit telemetry.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": [
+    "ohmypi"
+  ],
+  "surfaces": [
+    "mcp",
+    "rest",
+    "extension"
+  ],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": [
+      "http"
+    ],
+    "capabilities": [
+      "context.inject",
+      "capture.transcript",
+      "memory.store",
+      "status.health",
+      "telemetry.gating"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "extension",
+      "path": "extension.ts",
+      "surface": "extension",
+      "description": "OMP Pi runtime extension: agent_start recall + agent_end transcript capture"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for OMP"
+    },
+    {
+      "type": "docs",
+      "path": "README.md"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": [
+      "FORESIGHT_API_KEY",
+      "FORESIGHT_IDENTITY",
+      "FORESIGHT_USER_ID",
+      "FORESIGHT_MCP_URL"
+    ]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the installed extension from ~/.omp/agent/extensions/. Leaves credentials.env in place."
+  },
+  "keywords": [
+    "memory",
+    "ohmypi",
+    "omp",
+    "pi",
+    "extension"
+  ]
+}

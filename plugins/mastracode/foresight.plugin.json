@@ -2,7 +2,7 @@
   "specVersion": 1,
   "id": "mastracode",
   "name": "Foresight Persistent Memory for Mastra Code",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Native TypeScript plugin for Mastra Code providing hands-off context injection, background turn distillation, and native Foresight tools.",
   "author": {
     "name": "daggerstuff"
@@ -21,7 +21,11 @@
       "capture.transcript",
       "memory.search",
       "memory.store",
-      "status.health"
+      "memory.reflect",
+      "memory.delete",
+      "temporal.query",
+      "status.health",
+      "telemetry.gating"
     ]
   },
   "artifacts": [

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "node \"@@HOOK_PATH@@\" sessionstart",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" sessionstart",
+        "timeoutSec": 15
+      }
+    ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "node \"@@HOOK_PATH@@\" prompt",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" prompt",
+        "timeoutSec": 15
+      }
+    ],
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "node \"@@HOOK_PATH@@\" sessionend",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" sessionend",
+        "timeoutSec": 15
+      }
+    ]
+  }
+}
