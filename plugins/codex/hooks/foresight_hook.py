@@ -702,7 +702,9 @@ def _flush_inline():
     now = time.time()
     delivered = 0
     undelivered = []
-    sent_lines = []
+    # Every original line is excluded from the "concurrent" set, including
+    # expired ones, so TTL eviction actually removes them.
+    original_lines = {line.strip() for line in lines}
     for line in lines:
         try:
             entry = json.loads(line)
@@ -714,7 +716,6 @@ def _flush_inline():
             ts = 0
         if ts and now - ts > 72 * 3600:
             continue
-        sent_lines.append(line.strip())
         if _send_cached_entry(entry):
             delivered += 1
         else:
@@ -725,8 +726,7 @@ def _flush_inline():
             current = [ln.strip() for ln in handle.readlines() if ln.strip()]
     except OSError:
         current = []
-    seen = set(sent_lines)
-    concurrent = [ln for ln in current if ln not in seen]
+    concurrent = [ln for ln in current if ln not in original_lines]
     remaining = undelivered + [json.loads(ln) for ln in concurrent if _valid_json(ln)]
     if remaining:
         os.makedirs(CACHE_DIR, exist_ok=True)

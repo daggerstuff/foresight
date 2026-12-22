@@ -79,6 +79,42 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# Resolve an existing shared credentials file so the MCP registration matches
+# what the autoinject plugin will use. Explicit flags/env still win.
+_creds_read() {
+  local file="${XDG_CONFIG_HOME:-$HOME/.config}/foresight/credentials.env"
+  [ -f "$file" ] || return 0
+  [ -r "$file" ] || return 0
+  python3 - "$file" "$1" <<'PY'
+import sys
+path, key = sys.argv[1], sys.argv[2]
+try:
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line.startswith(key + "="):
+            print(line.split("=", 1)[1].strip().strip("\"'"))
+            break
+except OSError:
+    pass
+PY
+}
+if [ "$URL_EXPLICIT" -eq 0 ]; then
+  SHARED_URL="$(_creds_read FORESIGHT_MCP_URL)"
+  if [ -z "$SHARED_URL" ]; then SHARED_URL="$(_creds_read FORESIGHT_URL)"; fi
+  if [ -n "$SHARED_URL" ]; then
+    FORESIGHT_URL="$(_foresight_base "$SHARED_URL")"
+    MCP_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/mcp")"
+    HEALTH_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/health")"
+  fi
+fi
+if [ -z "$API_KEY" ]; then
+  API_KEY="$(_creds_read FORESIGHT_API_KEY)"
+fi
+if [ -z "$IDENTITY" ] && [ -z "$USER_ID" ]; then
+  IDENTITY="$(_creds_read FORESIGHT_IDENTITY)"
+  USER_ID="$(_creds_read FORESIGHT_USER_ID)"
+fi
+
 C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_RED=$'\033[31m'; C_BOLD=$'\033[1m'; C_RESET=$'\033[0m'
 [ -t 1 ] || { C_GREEN=""; C_YELLOW=""; C_RED=""; C_BOLD=""; C_RESET=""; }
 
@@ -121,7 +157,7 @@ PERSIST_URL=""
 if [ "$URL_EXPLICIT" -eq 1 ]; then
   PERSIST_URL="$MCP_URL"
 fi
-if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "$PERSIST_URL" ]; }; then
+if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "$USER_ID" ] || [ -n "$PERSIST_URL" ]; }; then
   if [ "$DRY_RUN" -eq 1 ]; then
     printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY, FORESIGHT_MCP_URL)\n" "$CREDS_FILE"
   else

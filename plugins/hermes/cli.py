@@ -407,9 +407,13 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
     remaining = undelivered + concurrent
     if remaining:
         tmp = cache_path.with_suffix(".tmp")
+        data = ("\n".join(remaining) + "\n").encode("utf-8")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.write(fd, ("\n".join(remaining) + "\n").encode("utf-8"))
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
         finally:
             os.close(fd)
         os.chmod(tmp, 0o600)
