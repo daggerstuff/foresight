@@ -31,9 +31,21 @@ _foresight_base() {
   case "$path" in */mcp) path="${path%/mcp}" ;; esac
   printf '%s%s' "$path" "$query"
 }
+
+_foresight_endpoint() {
+  # Append a path to a base URL BEFORE any query string, so a query-bearing
+  # base (https://h?route=team) becomes https://h/mcp?route=team.
+  local base="$1" suffix="$2" path query=""
+  case "$base" in
+    *\?*) path="${base%%\?*}"; query="?${base#*\?}" ;;
+    *) path="$base" ;;
+  esac
+  path="${path%/}"
+  printf '%s%s%s' "$path" "$suffix" "$query"
+}
 FORESIGHT_URL="$(_foresight_base "${FORESIGHT_MCP_URL:-http://127.0.0.1:8764}")"
-MCP_URL="${FORESIGHT_URL}/mcp"
-HEALTH_URL="${FORESIGHT_URL}/health"
+MCP_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/mcp")"
+HEALTH_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/health")"
 
 DRY_RUN=0
 UNINSTALL=0
@@ -59,8 +71,8 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || { echo "--url requires a value" >&2; exit 2; }
       URL_EXPLICIT=1
-      FORESIGHT_URL="$(_foresight_base "$1")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
-    --url=*)       URL_EXPLICIT=1; FORESIGHT_URL="$(_foresight_base "${1#--url=}")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
+      FORESIGHT_URL="$(_foresight_base "$1")"; MCP_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/mcp")"; HEALTH_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/health")" ;;
+    --url=*)       URL_EXPLICIT=1; FORESIGHT_URL="$(_foresight_base "${1#--url=}")"; MCP_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/mcp")"; HEALTH_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/health")" ;;
     -h|--help)
       sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
