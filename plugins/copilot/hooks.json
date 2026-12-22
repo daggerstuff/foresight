@@ -4,24 +4,24 @@
     "sessionStart": [
       {
         "type": "command",
-        "bash": "node \"${FORESIGHT_COPILOT_HOOK:-$HOME/.copilot/hooks/foresight-hook.js}\" sessionstart",
-        "powershell": "node \"$env:FORESIGHT_COPILOT_HOOK\" sessionstart",
+        "bash": "node \"@@HOOK_PATH@@\" sessionstart",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" sessionstart",
         "timeoutSec": 15
       }
     ],
-    "userPromptSubmit": [
+    "userPromptSubmitted": [
       {
         "type": "command",
-        "bash": "node \"${FORESIGHT_COPILOT_HOOK:-$HOME/.copilot/hooks/foresight-hook.js}\" prompt",
-        "powershell": "node \"$env:FORESIGHT_COPILOT_HOOK\" prompt",
+        "bash": "node \"@@HOOK_PATH@@\" prompt",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" prompt",
         "timeoutSec": 15
       }
     ],
     "sessionEnd": [
       {
         "type": "command",
-        "bash": "node \"${FORESIGHT_COPILOT_HOOK:-$HOME/.copilot/hooks/foresight-hook.js}\" sessionend",
-        "powershell": "node \"$env:FORESIGHT_COPILOT_HOOK\" sessionend",
+        "bash": "node \"@@HOOK_PATH@@\" sessionend",
+        "powershell": "node \"@@HOOK_PATH_PS@@\" sessionend",
         "timeoutSec": 15
       }
     ]

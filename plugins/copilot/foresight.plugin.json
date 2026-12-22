@@ -3,7 +3,7 @@
   "name": "Foresight for GitHub Copilot CLI",
   "id": "copilot",
   "version": "2.0.0",
-  "description": "Persistent memory for GitHub Copilot CLI \u2014 sessionStart/userPromptSubmit recall, sessionEnd transcript capture, credential scrubbing, and status/doctor.",
+  "description": "Persistent memory for GitHub Copilot CLI \u2014 sessionStart/userPromptSubmitted recall, sessionEnd transcript capture, credential scrubbing, and status/doctor.",
   "author": {
     "name": "daggerstuff"
   },

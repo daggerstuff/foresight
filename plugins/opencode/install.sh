@@ -30,7 +30,12 @@ HEALTH_URL="${FORESIGHT_URL}/health"
 DRY_RUN=0
 UNINSTALL=0
 API_KEY="${FORESIGHT_API_KEY:-}"
-IDENTITY="${FORESIGHT_IDENTITY:-${FORESIGHT_USER_ID:-${USER:-}}}"
+# Only persist an identity the user explicitly supplied; defaulting to $USER
+# would overwrite a lane another plugin already wrote to credentials.env.
+IDENTITY=""
+if [ -n "${FORESIGHT_IDENTITY:-}" ] || [ -n "${FORESIGHT_USER_ID:-}" ]; then
+  IDENTITY="${FORESIGHT_IDENTITY:-${FORESIGHT_USER_ID}}" 
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -86,14 +91,21 @@ fi
 
 CREDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/foresight"
 CREDS_FILE="$CREDS_DIR/credentials.env"
-if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ]; }; then
+# Persist the selected endpoint whenever it differs from the default, so the
+# installed runtime honors --url even when FORESIGHT_MCP_URL is not exported.
+PERSIST_URL=""
+if [ "$FORESIGHT_URL" != "http://127.0.0.1:8764" ]; then
+  PERSIST_URL="$MCP_URL"
+fi
+if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "$PERSIST_URL" ]; }; then
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY)\n" "$CREDS_FILE"
+    printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY, FORESIGHT_MCP_URL)\n" "$CREDS_FILE"
   else
     mkdir -p "$CREDS_DIR"
     touch "$CREDS_FILE"
     chmod 600 "$CREDS_FILE"
-    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" python3 "$PLUGIN_DIR/install_support.py" credentials
+    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" MCP_URL="$PERSIST_URL" \
+      python3 "$PLUGIN_DIR/install_support.py" credentials
     _ok "Wrote credentials to $CREDS_FILE"
   fi
 fi

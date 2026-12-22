@@ -719,6 +719,20 @@ class TestScrubbing:
         assert "A" * 64 not in scrubbed
         assert "after" in scrubbed
 
+    def test_scrub_secrets_redacts_unterminated_pem_blocks(self):
+        header = "-----BEGIN " + "RSA PRIVATE KEY" + "-----"
+        # No END marker: the body must be redacted through end-of-input.
+        assert "A" * 64 not in sdk.scrub_secrets(f"{header}\n" + "A" * 64)
+        # Short body (below the old parser thresholds) is still redacted.
+        assert "ABCD" not in sdk.scrub_secrets(f"{header}\nABCD")
+
+    def test_scrub_secrets_redacts_quoted_aws_secret(self):
+        secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        for raw in (f"aws_secret_access_key={secret}", f'"aws_secret_access_key": "{secret}"'):
+            scrubbed = sdk.scrub_secrets(raw)
+            assert secret not in scrubbed
+            assert "[REDACTED-SECRET]" in scrubbed
+
     def test_scrub_messages_handles_string_and_parts(self):
         secret = "sk-" + "c" * 24
         bearer = "Bear" + "er " + "d" * 24
@@ -778,6 +792,11 @@ class TestMarkersAndGating:
         blocks = {"context_blocks": {"pre_prompt": [1, 2], "post_prompt": [3]}}
         assert sdk.count_blocks(blocks) == expected_blocks
 
+    def test_recall_scores_tolerates_malformed_data(self):
+        assert sdk.recall_scores({"formatted": "x", "top_score": "bad"}) == ("x", 0.0)
+        assert sdk.recall_scores({"formatted": "x", "memories": [{"combined_score": "bad"}]}) == ("x", 0.0)
+        assert sdk.recall_scores({"formatted": "x", "memories": ["not-a-dict"]}) == ("x", 0.0)
+
 
 class TestPayloadHelpers:
     def test_first_text_prefers_non_blank(self):
@@ -830,7 +849,7 @@ class TestCacheAndFlush:
     def test_flush_cache_leaves_file_when_server_down(self, tmp_path):
         path = tmp_path / "hook-cache.jsonl"
         sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s", "text": "x"}, path=str(path))
-        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url="http://127.0.0.1:1"))
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=f"http://127.0.0.1:{_closed_port()}"))
         assert client.flush_cache(path=str(path)) == 0
         assert path.exists()
 
@@ -873,6 +892,6 @@ class TestRecallAndHealth:
         assert health["memory_count"] == expected_count
 
     def test_health_reports_unreachable(self):
-        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url="http://127.0.0.1:1"))
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=f"http://127.0.0.1:{_closed_port()}"))
         health = client.health()
         assert health["ok"] is False

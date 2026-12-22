@@ -331,6 +331,7 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
         return
     lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     delivered = 0
+    undelivered: list[str] = []
     for line in lines:
         try:
             entry = json.loads(line)
@@ -338,16 +339,39 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
             continue
         session = str(entry.get("session_id") or "foresight-session")
         text = str(entry.get("text") or "").strip()
+        kind = str(entry.get("kind") or "")
         if not text:
             continue
         try:
-            client.request("POST", "/ui/api/capture", body={"text": text[:12000], "session_id": session}, timeout=5.0)
+            if kind in ("precompact", "stop", "session-end", "postcompact"):
+                client.request(
+                    "POST",
+                    "/session/transcript",
+                    body={
+                        "session_id": session,
+                        "messages": [{"role": "assistant", "content": text[:12000]}],
+                    },
+                    timeout=30.0,
+                )
+            else:
+                client.request(
+                    "POST",
+                    "/ui/api/capture",
+                    body={"text": text[:12000], "session_id": session},
+                    timeout=5.0,
+                )
             delivered += 1
         except Exception as exc:
             sys.stderr.write(f"  Failed to flush entry: {exc}\n")
+            undelivered.append(line)
     if delivered:
-        cache_path.unlink(missing_ok=True)
         client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
+    # Keep any entry that was not accepted by the server; only remove the cache
+    # when everything flushed.
+    if undelivered:
+        cache_path.write_text("\n".join(undelivered) + "\n", encoding="utf-8")
+    else:
+        cache_path.unlink(missing_ok=True)
     sys.stdout.write(f"\n  Flushed {delivered}/{len(lines)} cached capture(s) to {client.base_url}.\n\n")
 
 

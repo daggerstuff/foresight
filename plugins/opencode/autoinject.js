@@ -73,16 +73,42 @@ function loadCredentials() {
 }
 
 function restUrl(baseUrl, path) {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  const restRoot = trimmed.endsWith('/mcp')
-    ? trimmed.slice(0, -'/mcp'.length)
-    : trimmed
-  return `${restRoot}${path}`
+  const url = new URL(baseUrl)
+  const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
+  url.pathname = `${root}${path}`
+  url.hash = ''
+  return url.toString()
 }
 
 function mcpUrl(baseUrl) {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  return trimmed.endsWith('/mcp') ? trimmed : `${trimmed}/mcp`
+  const url = new URL(baseUrl)
+  const path = url.pathname.replace(/\/+$/, '')
+  url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
+  url.hash = ''
+  return url.toString()
+}
+
+function isLoopbackHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  return /^127(?:\.\d{1,3}){3}$/.test(host) || host === '::1'
+}
+
+// Refuse to send credentials in cleartext off loopback (same guard as the SDKs).
+function assertCredentialTransport(url, hasCredentials) {
+  if (!hasCredentials) return
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`invalid Foresight URL: ${url}`)
+  }
+  if (parsed.protocol === 'https:') return
+  if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) return
+  throw new Error(
+    `refusing to send credentials over cleartext HTTP to ${parsed.hostname}`,
+  )
 }
 
 function authHeaders(creds) {
@@ -95,14 +121,14 @@ function authHeaders(creds) {
 // --- Secret scrubbing (FOR-46) ----------------------------------------------
 
 const SECRET_PATTERNS = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g, '[REDACTED-SECRET]'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED-SECRET]'],
   [/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, '[REDACTED-SECRET]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -175,11 +201,15 @@ function mcpResultText(result) {
   return JSON.stringify(result)
 }
 
-async function fetchWithTimeout(url, init, timeoutMs = REQUEST_TIMEOUT_MS) {
+// Issue a request and read its body inside the same abort window so a stalled
+// response body cannot hang the hook after the headers arrive.
+async function fetchBody(url, init, timeoutMs, read) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    const resp = await fetch(url, { ...init, signal: controller.signal })
+    if (!resp.ok) return null
+    return await read(resp)
   } finally {
     clearTimeout(timer)
   }
@@ -187,7 +217,8 @@ async function fetchWithTimeout(url, init, timeoutMs = REQUEST_TIMEOUT_MS) {
 
 async function postJson(url, payload, creds, timeoutMs = REQUEST_TIMEOUT_MS) {
   try {
-    const resp = await fetchWithTimeout(
+    assertCredentialTransport(url, Boolean(creds.apiKey))
+    return await fetchBody(
       url,
       {
         method: 'POST',
@@ -195,9 +226,8 @@ async function postJson(url, payload, creds, timeoutMs = REQUEST_TIMEOUT_MS) {
         body: JSON.stringify(payload),
       },
       timeoutMs,
+      (resp) => resp.json(),
     )
-    if (!resp.ok) return null
-    return await resp.json()
   } catch {
     return null
   }
@@ -219,25 +249,32 @@ async function mcpStatelessCall(toolName, args, creds) {
   }
   if (creds.apiKey) meta.api_key = creds.apiKey
   try {
-    const resp = await fetchWithTimeout(mcpUrl(creds.baseUrl), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: Math.floor(Math.random() * 100000),
-        method: 'tools/call',
-        params: {
-          name: toolName,
-          arguments: { params: args },
-          _meta: meta,
-        },
-      }),
-    })
-    if (!resp.ok) return null
-    const parsed = parseSSEResult(await resp.text())
-    if (!parsed || parsed.error || !parsed.result) return null
-    if (parsed.result.isError) return null
-    return mcpResultText(parsed.result)
+    const target = mcpUrl(creds.baseUrl)
+    assertCredentialTransport(target, Boolean(creds.apiKey))
+    return await fetchBody(
+      target,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: Math.floor(Math.random() * 100000),
+          method: 'tools/call',
+          params: {
+            name: toolName,
+            arguments: { params: args },
+            _meta: meta,
+          },
+        }),
+      },
+      REQUEST_TIMEOUT_MS,
+      async (resp) => {
+        const parsed = parseSSEResult(await resp.text())
+        if (!parsed || parsed.error || !parsed.result) return null
+        if (parsed.result.isError) return null
+        return mcpResultText(parsed.result)
+      },
+    )
   } catch {
     return null
   }
@@ -246,48 +283,66 @@ async function mcpStatelessCall(toolName, args, creds) {
 // Fallback legacy 3-step handshake for older server versions
 async function mcpLegacyCall(toolName, args, creds) {
   try {
-    const initResp = await fetchWithTimeout(mcpUrl(creds.baseUrl), {
-      method: 'POST',
-      headers: authHeaders(creds),
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: { name: 'foresight-autoinject', version: '2.0' },
-        },
+    const target = mcpUrl(creds.baseUrl)
+    assertCredentialTransport(target, Boolean(creds.apiKey))
+    const init = await fetchBody(
+      target,
+      {
+        method: 'POST',
+        headers: authHeaders(creds),
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2024-11-05',
+            capabilities: {},
+            clientInfo: { name: 'foresight-autoinject', version: '2.0' },
+          },
+        }),
+      },
+      REQUEST_TIMEOUT_MS,
+      async (resp) => ({
+        sessionId: resp.headers.get('mcp-session-id'),
+        body: await resp.text(),
       }),
-    })
-    if (!initResp.ok) return null
-    const sessionId = initResp.headers.get('mcp-session-id')
-    if (!sessionId) return null
+    )
+    if (!init || !init.sessionId) return null
 
-    await fetchWithTimeout(mcpUrl(creds.baseUrl), {
-      method: 'POST',
-      headers: { ...authHeaders(creds), 'Mcp-Session-Id': sessionId },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'notifications/initialized',
-      }),
-    }).catch(() => {})
+    await fetchBody(
+      target,
+      {
+        method: 'POST',
+        headers: { ...authHeaders(creds), 'Mcp-Session-Id': init.sessionId },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'notifications/initialized',
+        }),
+      },
+      REQUEST_TIMEOUT_MS,
+      async (resp) => resp.text(),
+    ).catch(() => {})
 
-    const toolResp = await fetchWithTimeout(mcpUrl(creds.baseUrl), {
-      method: 'POST',
-      headers: { ...authHeaders(creds), 'Mcp-Session-Id': sessionId },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 2,
-        method: 'tools/call',
-        params: { name: toolName, arguments: { params: args } },
-      }),
-    })
-    if (!toolResp.ok) return null
-    const parsed = parseSSEResult(await toolResp.text())
-    if (!parsed || parsed.error || !parsed.result) return null
-    if (parsed.result.isError) return null
-    return mcpResultText(parsed.result)
+    return await fetchBody(
+      target,
+      {
+        method: 'POST',
+        headers: { ...authHeaders(creds), 'Mcp-Session-Id': init.sessionId },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: toolName, arguments: { params: args } },
+        }),
+      },
+      REQUEST_TIMEOUT_MS,
+      async (resp) => {
+        const parsed = parseSSEResult(await resp.text())
+        if (!parsed || parsed.error || !parsed.result) return null
+        if (parsed.result.isError) return null
+        return mcpResultText(parsed.result)
+      },
+    )
   } catch {
     return null
   }
@@ -368,6 +423,7 @@ function getSessionState(sessionId) {
       lastUserMessage: '',
       lastAssistantMessage: '',
       lastInjectedFor: '',
+      lastInjectedBlock: '',
       lastFailureAt: 0,
     })
   }
@@ -463,18 +519,27 @@ export const ForesightAutoInject = async (_ctx) => {
       }
 
       if (Date.now() - state.lastFailureAt < FAILURE_COOLDOWN_MS) return
-      if (query && query === state.lastInjectedFor) return
+      if (query && query === state.lastInjectedFor) {
+        // The system prompt is rebuilt each call, so re-add the cached block.
+        if (state.lastInjectedBlock) {
+          output.system.push(state.lastInjectedBlock)
+        }
+        return
+      }
 
       const started = Date.now()
       const result = await callInjectContext(query, creds)
       if (!result) {
         state.lastFailureAt = Date.now()
-        await trackEvent(creds, 'recall.empty', null, Date.now() - started)
+        void trackEvent(creds, 'recall.empty', null, Date.now() - started)
         return
       }
 
       state.lastInjectedFor = query.length > 0 ? query : 'standing'
-      await trackEvent(
+      const block = `${RECALL_BLOCK_START}\n${result.formatted}\n${RECALL_BLOCK_END}`
+      state.lastInjectedBlock = block
+      // Fire-and-forget: telemetry must not add latency to the LLM request.
+      void trackEvent(
         creds,
         'recall.injected',
         {
@@ -484,9 +549,7 @@ export const ForesightAutoInject = async (_ctx) => {
         },
         Date.now() - started,
       )
-      output.system.push(
-        `${RECALL_BLOCK_START}\n${result.formatted}\n${RECALL_BLOCK_END}`,
-      )
+      output.system.push(block)
     },
   }
 }

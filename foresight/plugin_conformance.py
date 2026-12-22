@@ -314,14 +314,18 @@ globalThis.fetch = async (url, init) => {
   return originalFetch(url, init)
 }
 
-const source = target
 const isTs = target.endsWith('.ts')
 let mod
 try {
   const url = pathToFileURL(target).href + '?probe=' + Date.now()
   mod = await import(url)
 } catch (err) {
-  console.log(JSON.stringify({ ok: false, skip: true, reason: String(err) }))
+  const message = String(err)
+  // A missing host peer dependency or unbuilt sibling import means the
+  // artifact cannot run in this checkout (SKIP); any other import error is a
+  // broken artifact (FAIL).
+  const unresolved = message.includes('ERR_MODULE_NOT_FOUND')
+  console.log(JSON.stringify({ ok: false, skip: unresolved, reason: message }))
   process.exit(0)
 }
 const plugin = mod.default ?? mod.ForesightAutoInject ?? mod
@@ -335,8 +339,14 @@ let result
 const looksLikeOmp = isTs && target.includes('ohmypi')
 if (looksLikeOmp) {
   plugin(fakeApi)
-  if (handlers.agent_start) {
-    await handlers.agent_start({}, { sessionId: 'probe', injectContext(t) { result = t } })
+  if (handlers.before_agent_start) {
+    const returned = await handlers.before_agent_start(
+      {},
+      { sessionId: 'probe', injectContext(t) { result = t } },
+    )
+    if (!result && returned && typeof returned.systemPrompt === 'string') {
+      result = returned.systemPrompt
+    }
   }
 } else {
   const hooks = await plugin({})
@@ -390,7 +400,7 @@ async def _run_extension_probe(extension: Path, foresight_url: str, work_dir: Pa
 
 
 def _probe_extensions(plugin_dir: Path, manifest: plugin_manifest.PluginManifest) -> list[CheckResult]:
-    """Run JS/TS extension artifacts against the stub server (functional + fail-safe)."""
+    """Run JS/TS extension artifacts against the stub server (functional probe only)."""
     extensions = _extension_artifacts(plugin_dir, manifest)
     if not extensions:
         return []
@@ -413,7 +423,7 @@ def _probe_extensions(plugin_dir: Path, manifest: plugin_manifest.PluginManifest
                 )
                 continue
             payload = _parse_json_line(proc.stdout)
-            if payload and payload.get("skip"):
+            if payload and payload.get("skip") is True:
                 reason = payload.get("reason", "not an entrypoint")
                 results.append(CheckResult("functional-extension", SKIP, f"{rel}: {reason}"))
             elif payload and payload.get("ok") and payload.get("injected"):

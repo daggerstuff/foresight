@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Config-writing helpers for plugins/copilot/install.sh (credentials only)."""
+"""Config-writing helpers for plugins/copilot/install.sh."""
 
+import json
 import os
 import pathlib
 import re
@@ -14,6 +15,8 @@ def write_credentials() -> None:
         updates["FORESIGHT_API_KEY"] = os.environ["API_KEY"]
     if os.environ.get("IDENTITY"):
         updates["FORESIGHT_IDENTITY"] = os.environ["IDENTITY"]
+    if os.environ.get("MCP_URL"):
+        updates["FORESIGHT_MCP_URL"] = os.environ["MCP_URL"]
 
     lines = []
     seen = set()
@@ -32,8 +35,25 @@ def write_credentials() -> None:
     os.chmod(p, 0o600)
 
 
+def _ps_path(path: str) -> str:
+    """Escape a POSIX path for a PowerShell double-quoted string."""
+    return path.replace('"', '`"')
+
+
+def render_hooks() -> None:
+    """Write the hook registration with the installed hook path baked in."""
+    fragment = json.loads(pathlib.Path(os.environ["FRAGMENT_SRC"]).read_text(encoding="utf-8"))
+    hook_dest = os.environ["HOOK_DEST"]
+    hook_ps = _ps_path(hook_dest)
+    rendered = json.dumps(fragment, indent=2).replace("@@HOOK_PATH@@", hook_dest).replace("@@HOOK_PATH_PS@@", hook_ps)
+    out = pathlib.Path(os.environ["HOOK_JSON"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(rendered + "\n", encoding="utf-8")
+
+
 COMMANDS = {
     "credentials": write_credentials,
+    "hooks": render_hooks,
 }
 
 

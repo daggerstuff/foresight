@@ -167,19 +167,49 @@ except Exception:
     _sdk = None
 
 
+# Local fallback patterns so scrubbing still works when the shared SDK is not
+# vendored next to the plugin (install.sh --copy / --remote).
+_LOCAL_SECRET_PATTERNS = [
+    re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)"
+    ),
+    re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)"
+        r"[\"']?\s*[:=]\s*(?:\"[^\"]{8,}\"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})"
+    ),
+]
+
+
 def _scrub_secrets(text: str) -> str:
-    """Scrub credentials before any transcript text leaves the process."""
+    """Scrub credentials before any text leaves the process (fail-closed fallback)."""
+    if not isinstance(text, str):
+        return text
     if _sdk is not None:
         with suppress(Exception):
             return _sdk.scrub_secrets(text)
-    return text
+    out = text
+    for pattern in _LOCAL_SECRET_PATTERNS:
+        out = pattern.sub("[REDACTED-SECRET]", out)
+    return out
 
 
 def _scrub_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scrub every message's text content; never returns unredacted input."""
     if _sdk is not None:
         with suppress(Exception):
             return _sdk.scrub_messages(messages)
-    return messages
+    cleaned = []
+    for message in messages:
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            cleaned.append({**message, "content": _scrub_secrets(message["content"])})
+        else:
+            cleaned.append(message)
+    return cleaned
 
 
 def _load_config(hermes_home: Path | None) -> dict[str, Any]:
@@ -325,7 +355,7 @@ class _Client:
     ) -> dict[str, Any]:
         """Surface relevant memories and context blocks."""
         body: dict[str, Any] = {
-            "conversation_text": query,
+            "conversation_text": _scrub_secrets(query),
             "max_memories": max_memories,
             "max_chars": max_chars,
             "include_details": include_details,
@@ -346,7 +376,7 @@ class _Client:
         """Search memories via hybrid/semantic/keyword query."""
         payload: dict[str, Any] = {
             "query_type": query_type,
-            "query": query,
+            "query": _scrub_secrets(query),
             "limit": limit,
             "use_hybrid": use_hybrid,
         }
@@ -358,7 +388,7 @@ class _Client:
         """Store a durable memory."""
         write = write or MemoryWrite()
         body: dict[str, Any] = {
-            "content": content,
+            "content": _scrub_secrets(content),
             "category": write.category,
             "importance": write.importance,
             "tags": write.tags or [],
@@ -371,7 +401,7 @@ class _Client:
 
     def reflect(self, question: str) -> Any:
         """Synthesize multi-hop reasoning across disparate memories."""
-        return self.request("POST", "/reflect", body={"question": question}, timeout=15.0)
+        return self.request("POST", "/reflect", body={"question": _scrub_secrets(question)}, timeout=15.0)
 
     def profile(self, format_type: str = "json") -> Any:
         """Fetch synthesized user profile, preferences, and mental models."""
@@ -691,7 +721,7 @@ class ForesightMemoryProvider(MemoryProvider):
         formatted, memories, top_score, blocks = _parse_inject_payload(out)
 
         if not formatted:
-            self._client.track_event("recall.empty", latency_ms=latency_ms)
+            self._track_event_async("recall.empty", latency_ms=latency_ms)
             with self._lock:
                 self._last_recall_status = None
                 self._last_prefetch_cache = ""
@@ -706,7 +736,7 @@ class ForesightMemoryProvider(MemoryProvider):
                 count = int(m.group(1))
 
         injected_block = f"## Foresight Memory\n{formatted}"
-        self._client.track_event(
+        self._track_event_async(
             "recall.injected",
             latency_ms=latency_ms,
             fields={
@@ -735,6 +765,17 @@ class ForesightMemoryProvider(MemoryProvider):
         """Return status of the most recent prefetch for deterministic UI indicators."""
         with self._lock:
             return self._last_recall_status
+
+    def _track_event_async(self, event: str, **kwargs: Any) -> None:
+        """Send a benefit event off the recall path so telemetry cannot add latency."""
+        client = self._client
+        if client is None:
+            return
+
+        def _work() -> None:
+            client.track_event(event, **kwargs)
+
+        spawn_context_thread(_work, name="foresight-telemetry").start()
 
     # -- Distillation & Lifecycle Hooks ---------------------------------------
 

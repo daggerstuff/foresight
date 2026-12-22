@@ -477,7 +477,10 @@ _SECRET_PATTERNS = [
     re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"(?i)\baws_secret_access_key\s*=\s*[A-Za-z0-9/+=]{40}\b"),
+    re.compile(
+        r"(?i)\baws_secret_access_key[\"']?\s*[:=]\s*"
+        r"(?:[\"'][A-Za-z0-9/+=]{40}[\"']|[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=]))"
+    ),
     re.compile(r"\bxox[baprs]-[0-9a-zA-Z-]{10,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
@@ -493,8 +496,6 @@ _SECRET_PATTERNS = [
 ]
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
 _PEM_END_RE = re.compile(r"-----END ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
-_PEM_BODY_LINE_RE = re.compile(r"^[A-Za-z0-9+/=]{16,}$")
-_PEM_FINAL_BODY_LINE_RE = re.compile(r"^[A-Za-z0-9+/=]{4,}$")
 
 
 def _matching_pem_end(text: str, start: int, pem_type: str) -> re.Match[str] | None:
@@ -502,29 +503,6 @@ def _matching_pem_end(text: str, start: int, pem_type: str) -> re.Match[str] | N
         if end.group(1) == pem_type:
             return end
     return None
-
-
-def _pem_body_end(text: str, start: int) -> int:
-    pos = start
-    if text.startswith("\r\n", pos):
-        pos += 2
-    elif text.startswith("\n", pos):
-        pos += 1
-    end = pos
-    seen_body = False
-    while pos < len(text):
-        newline = text.find("\n", pos)
-        line = text[pos:] if newline == -1 else text[pos:newline]
-        stripped = line.strip()
-        if _PEM_BODY_LINE_RE.match(stripped):
-            seen_body = True
-        elif seen_body and _PEM_FINAL_BODY_LINE_RE.match(stripped):
-            return len(text) if newline == -1 else newline + 1
-        else:
-            return end
-        pos = len(text) if newline == -1 else newline + 1
-        end = pos
-    return end
 
 
 def _scrub_pem_blocks(text: str) -> str:
@@ -544,12 +522,9 @@ def _scrub_pem_blocks(text: str) -> str:
         if end is not None:
             pos = end.end()
             continue
-        body_start = begin.end()
-        body_end = _pem_body_end(text, body_start)
-        if body_end <= body_start + 2:
-            pos = body_start
-            continue
-        pos = body_end
+        # No matching END marker: redact from the BEGIN marker to the end of the
+        # text so truncated key material (even an empty/short body) never leaks.
+        return "".join(pieces)
 
 
 def scrub_secrets(text: str) -> str:
@@ -716,6 +691,9 @@ def cache_append(
     with open(cache_path, "w", encoding="utf-8") as handle:
         for cached in entries:
             handle.write(json.dumps(cached, ensure_ascii=False) + "\n")
+    with suppress(OSError):
+        # Captured prompts/transcripts are sensitive: keep the cache owner-only.
+        os.chmod(cache_path, 0o600)
     try:
         if os.path.getsize(cache_path) > max_bytes:
             with open(cache_path, encoding="utf-8") as handle:
@@ -729,6 +707,8 @@ def cache_append(
                 keep_from -= 1
             with open(cache_path, "w", encoding="utf-8") as handle:
                 handle.writelines(lines[keep_from:])
+            with suppress(OSError):
+                os.chmod(cache_path, 0o600)
     except OSError:
         pass
 
@@ -762,9 +742,9 @@ def cache_pop(
     path: str | None = None,
     ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
 ) -> list[dict[str, Any]]:
-    """Read and clear the local cache (used by the flush path)."""
-    entries = cache_recent(10_000, path=path, ttl_hours=ttl_hours)
+    """Read the full cache (all unexpired entries) and clear the file."""
     cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+    entries = cache_recent(sys.maxsize, path=cache_path, ttl_hours=ttl_hours)
     with suppress(OSError):
         if os.path.exists(cache_path):
             os.remove(cache_path)
@@ -831,11 +811,19 @@ def should_gate(top_score: float, *, enabled: bool, threshold: float) -> bool:
 
 
 def recall_scores(data: Mapping[str, Any]) -> tuple[str, float]:
-    """Return ``(formatted, top_score)`` from an inject response."""
+    """Return ``(formatted, top_score)`` from an inject response (fail-safe on malformed data)."""
     formatted = data.get("formatted", "")
-    top_score = float(data.get("top_score") or 0.0)
+    try:
+        top_score = float(data.get("top_score") or 0.0)
+    except (TypeError, ValueError):
+        top_score = 0.0
     if not top_score and data.get("memories"):
-        top_score = float(data["memories"][0].get("combined_score") or 0.0)
+        first = data["memories"][0]
+        if isinstance(first, dict):
+            try:
+                top_score = float(first.get("combined_score") or 0.0)
+            except (TypeError, ValueError):
+                top_score = 0.0
     return formatted if isinstance(formatted, str) else "", top_score
 
 
@@ -1047,9 +1035,12 @@ class ForesightClient:
         ``/session/transcript`` so sessions started offline still land in the
         brain once the server returns. Fail-safe: undelivered entries stay in
         the cache and the return value counts only what the server accepted.
+        Entries appended by another process during delivery are preserved.
         """
         cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
-        entries = cache_pop(path=cache_path)
+        if not os.path.exists(cache_path):
+            return 0
+        entries = cache_recent(sys.maxsize, path=cache_path)
         if not entries:
             return 0
         delivered = 0
@@ -1071,11 +1062,25 @@ class ForesightClient:
                 delivered += 1
             else:
                 undelivered.append(entry)
-        if undelivered:
+        # Re-read the file and keep only entries that arrived while we were
+        # delivering, plus our undelivered leftovers. Rewriting in place (rather
+        # than unlinking first) means a concurrent append is never lost.
+        current = cache_recent(sys.maxsize, path=cache_path)
+        seen = {json.dumps(entry, sort_keys=True, ensure_ascii=False) for entry in entries}
+        concurrent = [
+            entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
+        ]
+        remaining = undelivered + concurrent
+        if remaining:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
             with open(cache_path, "w", encoding="utf-8") as handle:
-                for entry in undelivered:
+                for entry in remaining:
                     handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            with suppress(OSError):
+                os.chmod(cache_path, 0o600)
+        else:
+            with suppress(OSError):
+                os.remove(cache_path)
         return delivered
 
     def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> str | None:

@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from contextlib import suppress
@@ -455,20 +456,84 @@ def _should_gate(top_score: float) -> bool:
     return GATED_RECALL_ENABLED and top_score < GATED_RECALL_THRESHOLD
 
 
-def _track_event(event: str, *, surface: str = "claude-code", latency_ms: float | None = None, fields=None) -> None:
-    """Best-effort plugin benefit event (FOR-70). Never breaks the hook."""
+def _track_event(event, *, surface="claude-code", latency_ms=None, fields=None):
+    """Best-effort plugin benefit event (FOR-70). Never breaks the hook.
+
+    Runs in a bounded background thread (joined for at most 0.3s) so telemetry
+    can never push a hook past the host's timeout budget.
+    """
     if _sdk is None:
         return
-    with suppress(Exception):
-        client = _sdk.ForesightClient(
-            credentials=_sdk.Credentials(
-                base_url=FORESIGHT_URL,
-                api_key=API_KEY,
-                identity=_IDENTITY,
-                user_id=_USER_ID,
+    def _send():
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
             )
+            client.track_event(event, plugin="claude", surface=surface, latency_ms=latency_ms, fields=fields)
+    thread = threading.Thread(target=_send, daemon=True)
+    thread.start()
+    thread.join(timeout=0.3)
+
+def _recall_and_record(query: str) -> dict[str, Any] | None:
+    """Run one recall, record gating + benefit telemetry, return the parsed pieces.
+
+    Shared by the prompt and session-start handlers so both emit the same
+    ``/ui/api/telemetry/gating`` and ``/ui/api/telemetry/event`` signals.
+    Returns ``None`` when the inject call failed.
+    """
+    started = time.perf_counter()
+    status, body = _post(_rest_url("/ui/api/inject"), {"text": query}, timeout=12.0)
+    if status != http.HTTPStatus.OK:
+        return None
+    data = json.loads(body.decode("utf-8"))
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
+    formatted, top_score = _recall_scores(data)
+    static_and_safety = str(data.get("static_and_safety") or "").strip()
+    gated = _should_gate(top_score)
+    decision = "gated" if gated else "injected"
+    with suppress(Exception):
+        _post(
+            _rest_url("/ui/api/telemetry/gating"),
+            {
+                "surface": "claude_hook",
+                "decision": decision,
+                "top_score": top_score,
+                "threshold": GATED_RECALL_THRESHOLD,
+            },
+            timeout=2.0,
         )
-        client.track_event(event, plugin="claude", surface=surface, latency_ms=latency_ms, fields=fields)
+    memory_count, block_count = _emit_marker_memory_counts(data)
+    if gated:
+        _track_event(
+            "recall.gated",
+            latency_ms=latency_ms,
+            fields={"top_score": top_score, "threshold": GATED_RECALL_THRESHOLD},
+        )
+    elif formatted:
+        _track_event(
+            "recall.injected",
+            latency_ms=latency_ms,
+            fields={
+                "memories_injected": memory_count,
+                "blocks_injected": block_count,
+                "top_score": top_score,
+                "gated": False,
+            },
+        )
+    else:
+        _track_event("recall.empty", latency_ms=latency_ms)
+    return {
+        "formatted": formatted,
+        "top_score": top_score,
+        "static_and_safety": static_and_safety,
+        "gated": gated,
+        "latency_ms": latency_ms,
+    }
 
 
 def _emit_marker_memory_counts(data: dict[str, Any]) -> tuple[int, int]:
@@ -647,63 +712,27 @@ def _handle_prompt(hook_input: dict[str, Any]) -> None:
                 )
 
     with suppress(Exception):
-        started = time.perf_counter()
-        status, body = _post(_rest_url("/ui/api/inject"), {"text": prompt_text}, timeout=12.0)
-        if status == http.HTTPStatus.OK:
-            data = json.loads(body.decode("utf-8"))
-            latency_ms = round((time.perf_counter() - started) * 1000, 1)
-            formatted, top_score = _recall_scores(data)
-            static_and_safety = str(data.get("static_and_safety") or "").strip()
-            decision = "gated" if _should_gate(top_score) else "injected"
-
-            with suppress(Exception):
-                _post(
-                    _rest_url("/ui/api/telemetry/gating"),
-                    {
-                        "surface": "claude_hook",
-                        "decision": decision,
-                        "top_score": top_score,
-                        "threshold": GATED_RECALL_THRESHOLD,
-                    },
-                    timeout=2.0,
-                )
-
-            memory_count, block_count = _emit_marker_memory_counts(data)
-            if decision == "gated":
-                _track_event(
-                    "recall.gated",
-                    latency_ms=latency_ms,
-                    fields={"top_score": top_score, "threshold": GATED_RECALL_THRESHOLD},
-                )
-                parts = []
-                if static_and_safety:
-                    parts.append(static_and_safety)
-                parts.append(REMINDER_LINE)
-                gated_block = "\n\n".join(parts)
-                sys.stdout.write(
-                    "\n".join(
-                        (
-                            "[FORESIGHT CONTINUITY CONTEXT]",
-                            gated_block,
-                            "[/FORESIGHT CONTINUITY CONTEXT]",
-                        )
+        recall = _recall_and_record(prompt_text)
+        if recall is None:
+            return
+        if recall["gated"]:
+            parts = []
+            if recall["static_and_safety"]:
+                parts.append(recall["static_and_safety"])
+            parts.append(REMINDER_LINE)
+            gated_block = "\n\n".join(parts)
+            sys.stdout.write(
+                "\n".join(
+                    (
+                        "[FORESIGHT CONTINUITY CONTEXT]",
+                        gated_block,
+                        "[/FORESIGHT CONTINUITY CONTEXT]",
                     )
-                    + "\n"
                 )
-            elif formatted:
-                _track_event(
-                    "recall.injected",
-                    latency_ms=latency_ms,
-                    fields={
-                        "memories_injected": memory_count,
-                        "blocks_injected": block_count,
-                        "top_score": top_score,
-                        "gated": False,
-                    },
-                )
-                sys.stdout.write(_prompt_block(formatted) + "\n")
-            else:
-                _track_event("recall.empty", latency_ms=latency_ms)
+                + "\n"
+            )
+        elif recall["formatted"]:
+            sys.stdout.write(_prompt_block(recall["formatted"]) + "\n")
 
 
 def _handle_precompact(hook_input: dict[str, Any]) -> None:
@@ -914,32 +943,24 @@ def _handle_status(doctor: bool = False) -> None:
 
 
 def _handle_sessionstart(hook_input: dict[str, Any]) -> None:
-    """Inject continuity context when a session starts (including after compaction)."""
+    """Inject continuity context when a session starts.
+
+    The ``compact`` source is skipped: PostCompact already re-injects context
+    after compaction, so handling it here too would duplicate the block.
+    """
     source = str(hook_input.get("source") or "").strip().lower()
-    query = "session continuity after compaction" if source == "compact" else "session start"
+    if source == "compact":
+        return
     with suppress(Exception):
-        started = time.perf_counter()
-        status, body = _post(_rest_url("/ui/api/inject"), {"text": query}, timeout=12.0)
-        if status != http.HTTPStatus.OK:
+        recall = _recall_and_record("session start")
+        if recall is None:
             return
-        data = json.loads(body.decode("utf-8"))
-        latency_ms = round((time.perf_counter() - started) * 1000, 1)
-        formatted, top_score = _recall_scores(data)
-        static_and_safety = str(data.get("static_and_safety") or "").strip()
-        gated = _should_gate(top_score)
-        memory_count, block_count = _emit_marker_memory_counts(data)
-        if gated:
-            _track_event("recall.gated", latency_ms=latency_ms,
-                         fields={"top_score": top_score, "threshold": GATED_RECALL_THRESHOLD})
-            parts = [p for p in (static_and_safety, REMINDER_LINE) if p]
+        if recall["gated"]:
+            parts = [p for p in (recall["static_and_safety"], REMINDER_LINE) if p]
             body_text = "\n\n".join(parts)
-        elif formatted:
-            _track_event("recall.injected", latency_ms=latency_ms,
-                         fields={"memories_injected": memory_count, "blocks_injected": block_count,
-                                 "top_score": top_score, "gated": False})
-            body_text = "\n\n".join((formatted, "", *PROMPT_DIRECTIVES))
+        elif recall["formatted"]:
+            body_text = "\n\n".join((recall["formatted"], "", *PROMPT_DIRECTIVES))
         else:
-            _track_event("recall.empty", latency_ms=latency_ms)
             return
         sys.stdout.write(
             json.dumps(

@@ -222,7 +222,7 @@ export function createForesightTools(config?: ForesightClientConfig) {
       const credentials = await loadCredentials(config)
       const res = await mcpCall(
         'reflect',
-        { question, ...laneArgs(credentials) },
+        { question: scrubSecrets(question), ...laneArgs(credentials) },
         config,
         credentials,
       )
@@ -242,7 +242,7 @@ export function createForesightTools(config?: ForesightClientConfig) {
       'Query memories by time window, trend, or bitemporal point-in-time (as_of).',
     inputSchema: z.object({
       window: z.enum(['today', 'week', 'month', 'year']).optional(),
-      trend: z.enum(['rising', 'stable', 'declining']).optional(),
+      trend: z.enum(['strengthening', 'stable', 'weakening', 'stale']).optional(),
       as_of: z.string().optional().describe('ISO-8601 instant for point-in-time reconstruction'),
       category: z.string().optional(),
       limit: z.number().optional().default(10),

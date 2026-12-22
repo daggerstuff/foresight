@@ -68,16 +68,41 @@ function loadCredentials(): OmpCredentials {
 }
 
 function restUrl(baseUrl: string, path: string): string {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  const restRoot = trimmed.endsWith('/mcp')
-    ? trimmed.slice(0, -'/mcp'.length)
-    : trimmed
-  return `${restRoot}${path}`
+  const url = new URL(baseUrl)
+  const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
+  url.pathname = `${root}${path}`
+  url.hash = ''
+  return url.toString()
 }
 
 function mcpUrl(baseUrl: string): string {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  return trimmed.endsWith('/mcp') ? trimmed : `${trimmed}/mcp`
+  const url = new URL(baseUrl)
+  const path = url.pathname.replace(/\/+$/, '')
+  url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
+  url.hash = ''
+  return url.toString()
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  return /^127(?:\.\d{1,3}){3}$/.test(host) || host === '::1'
+}
+
+function assertCredentialTransport(url: string, hasCredentials: boolean): void {
+  if (!hasCredentials) return
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`invalid Foresight URL: ${url}`)
+  }
+  if (parsed.protocol === 'https:') return
+  if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) return
+  throw new Error(
+    `refusing to send credentials over cleartext HTTP to ${parsed.hostname}`,
+  )
 }
 
 function authHeaders(creds: OmpCredentials): Record<string, string> {
@@ -90,14 +115,14 @@ function authHeaders(creds: OmpCredentials): Record<string, string> {
 // --- Secret scrubbing (FOR-46) ----------------------------------------------
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g, '[REDACTED-SECRET]'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED-SECRET]'],
   [/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, '[REDACTED-SECRET]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -131,8 +156,11 @@ interface OmpAgentEndEvent {
 
 interface OmpPluginApi {
   on(
-    event: 'agent_start',
-    handler: (_event: unknown, ctx: OmpContext) => Promise<void> | void,
+    event: 'before_agent_start',
+    handler: (
+      _event: unknown,
+      ctx: OmpContext,
+    ) => Promise<{ systemPrompt?: string } | void> | { systemPrompt?: string } | void,
   ): void
   on(
     event: 'agent_end',
@@ -149,6 +177,7 @@ async function postJson<T = unknown>(
   extraHeaders: Record<string, string> = {},
 ): Promise<T | null> {
   try {
+    assertCredentialTransport(url, Boolean(creds.apiKey))
     const response = await fetch(url, {
       method: 'POST',
       headers: { ...authHeaders(creds), ...extraHeaders },
@@ -209,8 +238,10 @@ function messageText(message: unknown): string {
 export default function foresightOmpPlugin(pi: OmpPluginApi) {
   const creds = loadCredentials()
 
-  // 1. When agent starts, retrieve and inject relevant context
-  pi.on('agent_start', async (_event: unknown, ctx: OmpContext) => {
+  // 1. Before the agent starts a turn, retrieve and inject relevant context.
+  // `before_agent_start` can return a system prompt extension; `agent_start` is
+  // notification-only and cannot alter the prompt.
+  pi.on('before_agent_start', async (_event: unknown, ctx: OmpContext) => {
     const started = Date.now()
     try {
       const res = await postJson<InjectResponse>(
@@ -239,9 +270,9 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
           },
           Date.now() - started,
         )
-      } else {
-        void trackEvent(creds, 'recall.empty', undefined, Date.now() - started)
+        return { systemPrompt: block }
       }
+      void trackEvent(creds, 'recall.empty', undefined, Date.now() - started)
     } catch {
       // Non-blocking failure tolerance
     }
@@ -254,10 +285,18 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
       const messages = ctx?.messages ?? event?.messages ?? []
       if (messages.length > 0) {
         const cleaned = messages.slice(-10).map((message) => {
-          const text = messageText(message)
-          return text
-            ? { role: 'user', content: scrubSecrets(text).slice(0, 4000) }
-            : message
+          const record =
+            message && typeof message === 'object'
+              ? (message as Record<string, unknown>)
+              : null
+          const role =
+            typeof record?.role === 'string'
+              ? record.role
+              : typeof record?.sender === 'string'
+                ? record.sender
+                : 'user'
+          const text = scrubSecrets(messageText(message)).slice(0, 4000)
+          return { role, content: text }
         })
         const ok = await postJson(
           mcpUrl(creds.baseUrl),
@@ -284,7 +323,12 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
           },
           creds,
           12000,
-          { 'Mcp-Name': 'process_session_transcript' },
+          {
+            Accept: 'application/json, text/event-stream',
+            'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+            'Mcp-Method': 'tools/call',
+            'Mcp-Name': 'process_session_transcript',
+          },
         )
         if (ok !== null) {
           void trackEvent(creds, 'capture.stored', {

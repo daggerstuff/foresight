@@ -503,7 +503,8 @@ export async function fetchInjectContext(
 
 export interface RecallResult {
   formatted: string
-  topScore: number
+  /** Top relevance score; `null` when the fallback path could not report one. */
+  topScore: number | null
   memories: unknown[]
   blocks: number
   staticAndSafety: string
@@ -526,10 +527,12 @@ export async function fetchRecall(
   // and the fallback must read the identical lane the REST call used.
   const credentials = await loadCredentials(config)
   const maxMemories = options?.maxMemories ?? 6
-  // 1. Native REST inject endpoint first (ultra-fast single roundtrip)
+  // 1. Native REST inject endpoint first (ultra-fast single roundtrip).
+  // The handler reads `text` and always returns details (`include_details`
+  // equivalent is baked in), so counts/scores come from the REST response.
   const rest = await postPath(
     '/ui/api/inject',
-    { text: query, max_memories: maxMemories },
+    { text: query },
     config,
     undefined,
     credentials,
@@ -578,7 +581,7 @@ export async function fetchRecall(
   if (!fallback || !fallback.trim()) return null
   return {
     formatted: fallback.trim(),
-    topScore: 0,
+    topScore: null,
     memories: [],
     blocks: 0,
     staticAndSafety: '',
@@ -607,7 +610,8 @@ function countBlocks(blocks: unknown): number {
 // -- Secret scrubbing ----------------------------------------------------------
 
 const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
-  { pattern: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g, replacement: '[REDACTED-SECRET]' },
+  // Unterminated PEM blocks (no END marker) are redacted through end-of-input.
+  { pattern: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, replacement: '[REDACTED-SECRET]' },
@@ -615,7 +619,7 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
   {
     pattern:
-      /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+      /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
     replacement: '[REDACTED-SECRET]',
   },
 ]
@@ -670,9 +674,12 @@ export function gatingThreshold(
 }
 
 export function shouldGate(
-  topScore: number,
+  topScore: number | null,
   options: { enabled: boolean; threshold: number },
 ): boolean {
+  // An unknown score (MCP fallback) must never be treated as the lowest score:
+  // skip gating rather than suppress every fallback injection.
+  if (topScore === null || !Number.isFinite(topScore)) return false
   return options.enabled && topScore < options.threshold
 }
 
@@ -794,8 +801,8 @@ export async function autoCaptureTurn(
   userMessage: string,
   assistantMessage: string,
   config?: ForesightClientConfig,
-): Promise<void> {
-  if (!userMessage || userMessage.trim().length < 4) return
+): Promise<boolean> {
+  if (!userMessage || userMessage.trim().length < 4) return false
 
   const messages: Array<{ role: string; content: string }> = [
     { role: 'user', content: scrubSecrets(userMessage).slice(0, 4000) },
@@ -808,8 +815,8 @@ export async function autoCaptureTurn(
   }
 
   const credentials = await loadCredentials(config)
-  // Fire-and-forget background capture via MCP distillation
-  void mcpCall(
+  // Background capture via MCP distillation; resolves true only on success.
+  const result = await mcpCall(
     'process_session_transcript',
     {
       session_id: sessionId ?? config?.sessionFallback ?? 'agent-session',
@@ -817,5 +824,6 @@ export async function autoCaptureTurn(
       ...laneArgs(credentials),
     },
     config,
-  ).catch(() => {})
+  )
+  return result !== null
 }

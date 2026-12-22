@@ -6,6 +6,7 @@ import {
   formatRecallBlock,
   gatingEnabled,
   gatingThreshold,
+  postTelemetry,
   scrubSecrets,
   shouldGate,
   trackEvent,
@@ -168,6 +169,15 @@ export function createForesightProcessor(
               threshold: gatingThreshold(),
             })
             if (gated) {
+              void postTelemetry(
+                'mastracode',
+                {
+                  decision: 'gated',
+                  top_score: recall.topScore,
+                  threshold: gatingThreshold(),
+                },
+                config,
+              )
               void trackEvent(
                 'recall.gated',
                 {
@@ -188,6 +198,15 @@ export function createForesightProcessor(
                 role: 'system',
                 content: formatRecallBlock(recall.formatted),
               } as unknown as (typeof sysList)[number])
+              void postTelemetry(
+                'mastracode',
+                {
+                  decision: 'injected',
+                  top_score: recall.topScore,
+                  threshold: gatingThreshold(),
+                },
+                config,
+              )
               void trackEvent(
                 'recall.injected',
                 {
@@ -267,16 +286,23 @@ export function createForesightProcessor(
       }
 
       if (userText && assistantText) {
-        void autoCaptureTurn(threadId, userText, assistantText, config)
-        void trackEvent(
-          'capture.stored',
-          {
-            plugin: 'mastracode',
-            surface: 'mastracode',
-            fields: { items_stored: 1, kinds: 'turn' },
-          },
+        const captured = await autoCaptureTurn(
+          threadId,
+          userText,
+          assistantText,
           config,
         )
+        if (captured) {
+          void trackEvent(
+            'capture.stored',
+            {
+              plugin: 'mastracode',
+              surface: 'mastracode',
+              fields: { items_stored: 1, kinds: 'turn' },
+            },
+            config,
+          )
+        }
       }
 
       return messages ?? []

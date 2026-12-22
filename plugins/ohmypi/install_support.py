@@ -14,6 +14,8 @@ def write_credentials() -> None:
         updates["FORESIGHT_API_KEY"] = os.environ["API_KEY"]
     if os.environ.get("IDENTITY"):
         updates["FORESIGHT_IDENTITY"] = os.environ["IDENTITY"]
+    if os.environ.get("MCP_URL"):
+        updates["FORESIGHT_MCP_URL"] = os.environ["MCP_URL"]
 
     lines = []
     seen = set()

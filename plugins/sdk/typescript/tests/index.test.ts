@@ -645,6 +645,21 @@ describe('scrubbing, markers, gating, recall', () => {
     expect(scrubSecrets(`before ${pem} after`)).not.toContain('A'.repeat(64))
   })
 
+  it('scrubSecrets redacts unterminated PEM blocks', () => {
+    const header = '-----BEGIN ' + 'RSA PRIVATE KEY' + '-----'
+    // No END marker: body must still be redacted through end of input.
+    expect(scrubSecrets(`${header}\n${'A'.repeat(64)}`)).not.toContain('A'.repeat(64))
+    // Short body (below the old parser thresholds) is still redacted.
+    expect(scrubSecrets(`${header}\nABCD`)).not.toContain('ABCD')
+  })
+
+  it('scrubSecrets redacts password/token/secret assignments', () => {
+    const secret = 's3cr3t-value-123456'
+    const out = scrubSecrets(`password: ${secret}`)
+    expect(out).not.toContain(secret)
+    expect(out).toContain('[REDACTED-SECRET]')
+  })
+
   it('formatRecallMarker and formatCaptureMarker follow the telemetry standard', () => {
     expect(formatRecallMarker(4, 2, 38.2)).toBe(
       '[FORESIGHT] recall: 4 memories, 2 blocks · 38ms',
@@ -667,6 +682,7 @@ describe('scrubbing, markers, gating, recall', () => {
     expect(shouldGate(0.01, { enabled: true, threshold: 0.015 })).toBe(true)
     expect(shouldGate(0.02, { enabled: true, threshold: 0.015 })).toBe(false)
     expect(shouldGate(0.01, { enabled: false, threshold: 0.015 })).toBe(false)
+    expect(shouldGate(null, { enabled: true, threshold: 0.015 })).toBe(false)
   })
 
   it('formatRecallBlock wraps directives', () => {

@@ -5,6 +5,7 @@ Mutates the OpenCode config (opencode.json / opencode.jsonc) to register the
 Foresight MCP server and autoinject plugin, and writes shared hook credentials.
 """
 
+import contextlib
 import json
 import os
 import pathlib
@@ -12,24 +13,74 @@ import re
 import sys
 
 
+def _strip_jsonc(text: str) -> str:
+    """Strip // and /* */ comments plus trailing commas, respecting strings.
+
+    A naive line filter breaks on inline comments (``"model": "x" // note``)
+    and block comments; this scans character-by-character so strings containing
+    ``//`` (e.g. URLs) are preserved.
+    """
+    out: list[str] = []
+    i = 0
+    in_string = False
+    escape = False
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    cleaned = "".join(out)
+    # Remove trailing commas before } or ] (only outside strings; a simple
+    # regex is safe enough here because JSON keys/values rarely end in ",}").
+    return re.sub(r",(\s*[}\]])", r"\1", cleaned)
+
+
 def _load_jsonc(path: pathlib.Path) -> dict:
     if not path.exists():
         return {}
-    raw = path.read_text()
-    clean = []
-    for line in raw.splitlines():
-        if not line.strip().startswith("//"):
-            clean.append(line)
+    raw = path.read_text(encoding="utf-8")
     try:
-        data = json.loads("\n".join(clean))
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+        data = json.loads(_strip_jsonc(raw))
+    except Exception as exc:
+        # Refuse to overwrite a config we cannot parse: returning {} here would
+        # silently drop the user's model, provider, and other settings.
+        sys.exit(f"cannot parse {path}: {exc}")
+    if not isinstance(data, dict):
+        sys.exit(f"cannot parse {path}: expected a JSON object at the root")
+    return data
 
 
 def _dump(path: pathlib.Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    # The config can carry a plaintext bearer token; keep it owner-only.
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)
 
 
 def write_credentials() -> None:
@@ -39,6 +90,8 @@ def write_credentials() -> None:
         updates["FORESIGHT_API_KEY"] = os.environ["API_KEY"]
     if os.environ.get("IDENTITY"):
         updates["FORESIGHT_IDENTITY"] = os.environ["IDENTITY"]
+    if os.environ.get("MCP_URL"):
+        updates["FORESIGHT_MCP_URL"] = os.environ["MCP_URL"]
 
     lines = []
     seen = set()

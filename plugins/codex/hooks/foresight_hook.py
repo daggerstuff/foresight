@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from contextlib import suppress
@@ -362,20 +363,27 @@ def _should_gate(top_score):
 
 
 def _track_event(event, *, surface="codex", latency_ms=None, fields=None):
-    """Best-effort plugin benefit event (FOR-70). Never breaks the hook."""
+    """Best-effort plugin benefit event (FOR-70). Never breaks the hook.
+
+    Runs in a bounded background thread (joined for at most 0.3s) so telemetry
+    can never push a hook past the host's timeout budget.
+    """
     if _sdk is None:
         return
-    with suppress(Exception):
-        client = _sdk.ForesightClient(
-            credentials=_sdk.Credentials(
-                base_url=FORESIGHT_URL,
-                api_key=API_KEY,
-                identity=_IDENTITY,
-                user_id=_USER_ID,
+    def _send():
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
             )
-        )
-        client.track_event(event, plugin="codex", surface=surface, latency_ms=latency_ms, fields=fields)
-
+            client.track_event(event, plugin="codex", surface=surface, latency_ms=latency_ms, fields=fields)
+    thread = threading.Thread(target=_send, daemon=True)
+    thread.start()
+    thread.join(timeout=0.3)
 
 def _recall_block(query):
     """Return the continuity-context block for ``query``, or "" on any failure."""
@@ -597,6 +605,7 @@ def _capture_light(payload, prompt):
                 {"text": _scrub_secrets(prompt)[:4000], "session_id": session_id},
                 timeout=3.0,
             )
+            _track_event("capture.stored", fields={"items_stored": 1, "kinds": "prompt"})
     else:
         with suppress(Exception):
             _cache_append(

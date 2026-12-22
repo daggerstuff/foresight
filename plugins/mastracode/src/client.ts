@@ -44,8 +44,8 @@ export async function autoCaptureTurn(
   userMessage: string,
   assistantMessage: string,
   config: ForesightClientConfig = {},
-): Promise<void> {
-  await sdkAutoCaptureTurn(sessionId, userMessage, assistantMessage, {
+): Promise<boolean> {
+  return sdkAutoCaptureTurn(sessionId, userMessage, assistantMessage, {
     sessionFallback: MASTRACODE_SESSION_FALLBACK,
     ...config,
   })

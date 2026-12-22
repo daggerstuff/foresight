@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Foresight hook for GitHub Copilot CLI (sessionStart / userPromptSubmit / sessionEnd).
+// Foresight hook for GitHub Copilot CLI (sessionStart / userPromptSubmitted / sessionEnd).
 //
 // Reads the hook payload from stdin, calls the Foresight server, and writes the
 // Copilot hook output to stdout. Credentials resolve env-first, then
@@ -7,9 +7,15 @@
 // fail-safe: the process exits 0 with `{}` so a down Foresight server never
 // breaks the host session.
 
-import { readFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8764'
 const RECALL_BLOCK_START = '[FORESIGHT CONTINUITY CONTEXT]'
@@ -61,11 +67,33 @@ function loadCredentials() {
 }
 
 function restUrl(baseUrl, path) {
-  const trimmed = baseUrl.replace(/\/+$/, '')
-  const restRoot = trimmed.endsWith('/mcp')
-    ? trimmed.slice(0, -'/mcp'.length)
-    : trimmed
-  return `${restRoot}${path}`
+  const url = new URL(baseUrl)
+  const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
+  url.pathname = `${root}${path}`
+  url.hash = ''
+  return url.toString()
+}
+
+function isLoopbackHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  return /^127(?:\.\d{1,3}){3}$/.test(host) || host === '::1'
+}
+
+function assertCredentialTransport(url, hasCredentials) {
+  if (!hasCredentials) return
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`invalid Foresight URL: ${url}`)
+  }
+  if (parsed.protocol === 'https:') return
+  if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) return
+  throw new Error(
+    `refusing to send credentials over cleartext HTTP to ${parsed.hostname}`,
+  )
 }
 
 function authHeaders(creds) {
@@ -76,14 +104,14 @@ function authHeaders(creds) {
 }
 
 const SECRET_PATTERNS = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/g, '[REDACTED-SECRET]'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED-SECRET]'],
   [/\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED-SECRET]'],
   [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, '[REDACTED-SECRET]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -99,6 +127,7 @@ function scrubSecrets(text) {
 
 async function postJson(url, payload, creds, timeoutMs = 12000) {
   try {
+    assertCredentialTransport(url, Boolean(creds.apiKey))
     const response = await fetch(url, {
       method: 'POST',
       headers: authHeaders(creds),
@@ -181,14 +210,61 @@ function emit(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`)
 }
 
+// Copilot's sessionEnd payload carries no conversation messages, so prompts
+// observed on userPromptSubmitted are staged in a per-session file and drained
+// into a transcript at sessionEnd.
+function stagePath(sessionId) {
+  const dir =
+    process.env.XDG_CACHE_HOME || join(process.env.HOME || homedir(), '.cache')
+  const safe = String(sessionId).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'copilot'
+  return join(dir, 'foresight', `copilot-staged-${safe}.jsonl`)
+}
+
+function stagePrompt(sessionId, prompt) {
+  if (!prompt) return
+  try {
+    const path = stagePath(sessionId)
+    mkdirSync(dirname(path), { recursive: true })
+    appendFileSync(
+      path,
+      `${JSON.stringify({ role: 'user', content: prompt.slice(0, 4000) })}\n`,
+      'utf8',
+    )
+  } catch {
+    // Staging is best-effort; never break the hook.
+  }
+}
+
+function drainStaged(sessionId) {
+  const path = stagePath(sessionId)
+  try {
+    if (!existsSync(path)) return []
+    const lines = readFileSync(path, 'utf8').split('\n').filter((line) => line.trim())
+    rmSync(path, { force: true })
+    const messages = []
+    for (const line of lines) {
+      try {
+        const entry = JSON.parse(line)
+        if (entry && typeof entry.content === 'string') messages.push(entry)
+      } catch {
+        // skip malformed line
+      }
+    }
+    return messages
+  } catch {
+    return []
+  }
+}
+
 async function main() {
   const action = (process.argv[2] || 'sessionstart').trim().toLowerCase()
   const creds = loadCredentials()
-  const payload = parsePayload(await readStdin())
+  const isStatus = action === 'status' || action === 'doctor'
+  const payload = isStatus ? {} : parsePayload(await readStdin())
   const eventName = firstText(payload, 'hookEventName', 'hook_event_name') || action
   const eventLower = eventName.toLowerCase()
 
-  if (action === 'status' || action === 'doctor') {
+  if (isStatus) {
     try {
       const response = await fetch(restUrl(creds.baseUrl, '/health'), {
         headers: authHeaders(creds),
@@ -224,9 +300,11 @@ async function main() {
   ) {
     const sessionId =
       firstText(payload, 'sessionId', 'session_id') || 'copilot-session'
-    const messages = Array.isArray(payload.messages) ? payload.messages : []
-    if (messages.length > 0) {
-      const cleaned = messages.slice(-10).map((message) => ({
+    const inline = Array.isArray(payload.messages) ? payload.messages : []
+    const staged = drainStaged(sessionId)
+    const rawMessages = inline.length > 0 ? inline : staged
+    if (rawMessages.length > 0) {
+      const cleaned = rawMessages.slice(-20).map((message) => ({
         role: message?.role || 'user',
         content: scrubSecrets(messageText(message)).slice(0, 4000),
       }))
@@ -249,6 +327,11 @@ async function main() {
   const prompt = scrubSecrets(
     firstText(payload, 'prompt', 'userPrompt', 'user_prompt', 'message', 'text'),
   )
+  const sessionId =
+    firstText(payload, 'sessionId', 'session_id') || 'copilot-session'
+  if (prompt) {
+    stagePrompt(sessionId, prompt)
+  }
   const query =
     prompt ||
     (eventLower.includes('sessionstart') || action === 'sessionstart'
