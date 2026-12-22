@@ -443,6 +443,7 @@ function getSessionState(sessionId) {
       lastInjectedBlock: '',
       lastCapturedFor: '',
       lastAssistantMessage: '',
+      lastUserForAssistant: '',
       lastFailureAt: 0,
     })
   }
@@ -540,6 +541,28 @@ export const ForesightAutoInject = async (_ctx) => {
                   : ''
             if (content) {
               state.lastAssistantMessage = content
+              // Find the user message immediately preceding this reply.
+              for (let j = i - 1; j >= 0; j--) {
+                const prev = input.messages[j]
+                if (
+                  prev &&
+                  (prev.role === 'user' || prev.sender === 'user')
+                ) {
+                  const userText =
+                    typeof prev.content === 'string'
+                      ? prev.content
+                      : Array.isArray(prev.parts)
+                        ? prev.parts
+                            .filter((p) => p?.type === 'text' && p.text)
+                            .map((p) => p.text)
+                            .join(' ')
+                        : ''
+                  if (userText) {
+                    state.lastUserForAssistant = userText
+                  }
+                  break
+                }
+              }
               break
             }
           }
@@ -567,12 +590,17 @@ export const ForesightAutoInject = async (_ctx) => {
       }
 
       // `chat.message` only sees user messages, so capture the completed turn
-      // here: a new user query paired with the previous assistant reply.
-      if (query && state.lastAssistantMessage && query !== state.lastCapturedFor) {
-        state.lastCapturedFor = query
+      // here: the user message that produced the previous assistant reply.
+      const pairedUser = state.lastUserForAssistant || state.lastUserMessage
+      if (
+        pairedUser &&
+        state.lastAssistantMessage &&
+        pairedUser !== state.lastCapturedFor
+      ) {
+        state.lastCapturedFor = pairedUser
         void callAutoCapture(
           sessionId,
-          query,
+          pairedUser,
           state.lastAssistantMessage,
           creds,
         )

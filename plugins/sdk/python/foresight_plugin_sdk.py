@@ -1123,7 +1123,9 @@ class ForesightClient:
             ]
             remaining = undelivered + concurrent
             if remaining:
-                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                parent = os.path.dirname(cache_path)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
                 with open(cache_path, "w", encoding="utf-8") as handle:
                     for entry in remaining:
                         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")

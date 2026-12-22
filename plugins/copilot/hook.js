@@ -12,9 +12,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -262,11 +264,62 @@ function readStaged(sessionId) {
   }
 }
 
-function clearStaged(sessionId) {
+function readStagedLines(sessionId) {
   try {
-    rmSync(stagePath(sessionId), { force: true })
+    const path = stagePath(sessionId)
+    if (!existsSync(path)) return []
+    return readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim())
+  } catch {
+    return []
+  }
+}
+
+function clearStaged(sessionId, postedLines) {
+  // Remove only the snapshot that was posted, preserving prompts appended
+  // while the transcript POST was in flight.
+  try {
+    const path = stagePath(sessionId)
+    if (!existsSync(path)) return
+    if (!Array.isArray(postedLines)) {
+      rmSync(path, { force: true })
+      return
+    }
+    const posted = new Set(postedLines)
+    const current = readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim())
+    const remaining = current.filter((line) => !posted.has(line))
+    if (remaining.length > 0) {
+      writeFileSync(path, `${remaining.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 })
+    } else {
+      rmSync(path, { force: true })
+    }
   } catch {
     // best-effort cleanup
+  }
+}
+
+function countStaged() {
+  try {
+    const dir = dirname(stagePath('x'))
+    if (!existsSync(dir)) return 0
+    let total = 0
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith('copilot-staged-') || !name.endsWith('.jsonl')) continue
+      const full = join(dir, name)
+      try {
+        total += readFileSync(full, 'utf8')
+          .split('\n')
+          .filter((line) => line.trim()).length
+      } catch {
+        // ignore unreadable file
+      }
+    }
+    return total
+  } catch {
+    return 0
   }
 }
 
@@ -282,7 +335,7 @@ async function main() {
     if (action === 'doctor') {
       process.stdout.write(`[FORESIGHT] plugin: copilot hook (base=${creds.baseUrl})\n`)
       process.stdout.write(`[FORESIGHT] api_key: ${creds.apiKey ? 'set' : 'unset'} lane: ${creds.lane || 'default'}\n`)
-      process.stdout.write(`[FORESIGHT] staged: ${readStaged('copilot-session').length} pending\n`)
+      process.stdout.write(`[FORESIGHT] staged: ${countStaged()} pending\n`)
     }
     try {
       const healthUrl = restUrl(creds.baseUrl, '/health')
@@ -324,6 +377,7 @@ async function main() {
       firstText(payload, 'sessionId', 'session_id') || 'copilot-session'
     const inline = Array.isArray(payload.messages) ? payload.messages : []
     const staged = readStaged(sessionId)
+    const stagedLines = readStagedLines(sessionId)
     const rawMessages = inline.length > 0 ? inline : staged
     if (rawMessages.length > 0) {
       const cleaned = rawMessages.slice(-20).map((message) => ({
@@ -336,7 +390,7 @@ async function main() {
         creds,
       )
       if (ok !== null) {
-        if (staged.length > 0) clearStaged(sessionId)
+        if (staged.length > 0) clearStaged(sessionId, stagedLines)
         await trackEvent(creds, 'capture.stored', {
           items_stored: 1,
           kinds: 'session-end',

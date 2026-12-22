@@ -22,9 +22,9 @@ Env overrides: `FORESIGHT_MCP_URL`, `FORESIGHT_API_KEY`, `FORESIGHT_IDENTITY`,
 
 ## Behavior
 
-- `before_agent_start`: calls `/ui/api/inject` and injects the
-  `[FORESIGHT CONTINUITY CONTEXT]` block through `ctx.injectContext` (or
-  `ctx.appendSystemPrompt`).
+- `before_agent_start`: calls `/ui/api/inject` and appends the
+  `[FORESIGHT CONTINUITY CONTEXT]` block to the returned `systemPrompt` array
+  (preserving the host's existing prompt).
 - `agent_end`: scrubs and sends the last messages to `process_session_transcript`
   via MCP.
 - Telemetry: records `recall.injected` / `recall.empty` / `capture.stored`.

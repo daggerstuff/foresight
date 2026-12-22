@@ -702,6 +702,7 @@ def _flush_inline():
     now = time.time()
     delivered = 0
     undelivered = []
+    sent_lines = []
     for line in lines:
         try:
             entry = json.loads(line)
@@ -713,19 +714,36 @@ def _flush_inline():
             ts = 0
         if ts and now - ts > 72 * 3600:
             continue
+        sent_lines.append(line.strip())
         if _send_cached_entry(entry):
             delivered += 1
         else:
             undelivered.append(entry)
-    if undelivered:
+    # Preserve entries another hook appended during delivery.
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            current = [ln.strip() for ln in handle.readlines() if ln.strip()]
+    except OSError:
+        current = []
+    seen = set(sent_lines)
+    concurrent = [ln for ln in current if ln not in seen]
+    remaining = undelivered + [json.loads(ln) for ln in concurrent if _valid_json(ln)]
+    if remaining:
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(CACHE_PATH, "w", encoding="utf-8") as handle:
-            for entry in undelivered:
+            for entry in remaining:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     else:
         with suppress(OSError):
             os.remove(CACHE_PATH)
     return delivered
+
+
+def _valid_json(line):
+    try:
+        return json.loads(line) is not None
+    except (ValueError, TypeError):
+        return False
 
 
 def _handle_flush():

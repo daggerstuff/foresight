@@ -617,7 +617,7 @@ const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\bAKIA[0-9A-Z]{16}\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
-  { pattern: /\bxox[baprs]-[0-9a-zA-Z-]{10,}\b/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\b(?:xox[baprs]|xapp)-[0-9a-zA-Z-]{10,}\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\beyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+\b/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\b(?:postgres|postgresql|mysql|mongodb|redis|amqp|mssql):\/\/[^\s:@]+:[^\s:@]+@[^\s/]+/g, replacement: '[REDACTED-SECRET]' },
   { pattern: /\baws_secret_access_key["']?\s*[:=]\s*(?:"[A-Za-z0-9/+=]{40}"|'[A-Za-z0-9/+=]{40}'|[A-Za-z0-9/+=]{40})/gi, replacement: '[REDACTED-SECRET]' },

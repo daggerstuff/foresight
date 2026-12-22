@@ -161,6 +161,7 @@ else
     mkdir -p "$OPENCODE_DIR/plugins"
     cp "$PLUGIN_SRC" "$PLUGIN_TARGET"
     OPENCODE_CONFIG="$OPENCODE_CONFIG" MCP_URL="$MCP_URL" API_KEY="$API_KEY" \
+      IDENTITY="$IDENTITY" USER_ID="$USER_ID" \
       python3 "$PLUGIN_DIR/install_support.py" opencode
     _ok "Installed OpenCode autoinject plugin"
     _ok "Registered foresight MCP server + plugin in $OPENCODE_CONFIG"
