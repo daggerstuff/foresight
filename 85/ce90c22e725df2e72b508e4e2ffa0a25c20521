@@ -1,0 +1,23 @@
+apps/docs/pnpm-workspace.yaml
+  s_5f7aa124f48f64::t_87e93cb8c79370 14-15
+apps/docs/pnpm-lock.yaml
+  s_5f7aa124f48f64::t_5fd0a570c26eb4 13,8392,10396
+uv.lock
+  s_5f7aa124f48f64::t_35311c9526eda4 772,774,776
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "85ce90c22e725df2e72b508e4e2ffa0a25c20521",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
