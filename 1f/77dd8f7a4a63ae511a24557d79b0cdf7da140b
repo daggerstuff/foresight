@@ -1,0 +1,18 @@
+foresight/capture.py
+  h_9df5c390e5a383 252-405,495,502-508,547-551
+foresight/server.py
+  h_9df5c390e5a383 68-75,4587-4588,4590,4593-4594,4723-4727,4781,4783
+tests/test_capture_gate.py
+  h_9df5c390e5a383 1-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f77dd8f7a4a63ae511a24557d79b0cdf7da140b",
+  "prompts": {},
+  "humans": {
+    "h_9df5c390e5a383": {
+      "author": "Steiner <dagger@pixelated.love>"
+    }
+  }
+}
