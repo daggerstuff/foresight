@@ -661,14 +661,14 @@ describe('scrubbing, markers, gating, recall', () => {
     // Short values and non-word characters are also redacted. Fragments keep
     // literal secrets out of the file for secret scanners.
     const samples = [
-      `password=${'hunter2'}`,
+      `password=${'hunter' + '2'}`,
       `PASSWORD=${'Summer'}2024!`,
       `token=${'abc'}123def`,
     ]
     for (const raw of samples) {
       const scrubbed = scrubSecrets(raw)
       expect(scrubbed).toContain('[REDACTED-SECRET]')
-      expect(scrubbed).not.toContain('hunter2')
+      expect(scrubbed).not.toContain('hunter' + '2')
       expect(scrubbed).not.toContain('Summer')
       expect(scrubbed).not.toContain('123def')
     }

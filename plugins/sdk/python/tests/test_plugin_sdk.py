@@ -729,7 +729,7 @@ class TestScrubbing:
     def test_scrub_secrets_redacts_short_password_and_token(self):
         # Fragments keep literal secrets out of the file for secret scanners.
         for key, value in (
-            ("password", "hunter2"),
+            ("password", "hunter" + "2"),
             ("PASSWORD", "Summer" + "2024!"),
             ("token", "abc" + "123def"),
         ):
