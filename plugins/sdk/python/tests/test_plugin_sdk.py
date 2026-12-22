@@ -845,9 +845,14 @@ class TestCacheAndFlush:
         handler.responses["/ui/api/capture"] = (http.HTTPStatus.OK, {})
         handler.responses["/session/transcript"] = (http.HTTPStatus.OK, {})
         path = tmp_path / "hook-cache.jsonl"
-        sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "note"}, path=str(path))
-        sdk.cache_append({"ts": time.time(), "kind": "stop", "session_id": "s1", "text": "end"}, path=str(path))
         client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        scope = sdk.cache_scope(client.credentials)
+        sdk.cache_append(
+            {"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "note"}, path=str(path), scope=scope
+        )
+        sdk.cache_append(
+            {"ts": time.time(), "kind": "stop", "session_id": "s1", "text": "end"}, path=str(path), scope=scope
+        )
         expected_delivered = 2
         assert client.flush_cache(path=str(path)) == expected_delivered
         paths = [p for p, _ in handler.requests]

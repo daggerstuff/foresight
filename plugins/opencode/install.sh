@@ -98,7 +98,15 @@ except OSError:
     pass
 PY
 }
-if [ "$URL_EXPLICIT" -eq 0 ]; then
+# Environment endpoint overrides (FORESIGHT_MCP_URL / FORESIGHT_URL) are
+# explicit too, so only consult the shared file when neither a flag nor an env
+# override selected the endpoint.
+URL_FROM_ENV=0
+if [ -n "${FORESIGHT_MCP_URL:-}" ] || [ -n "${FORESIGHT_URL:-}" ]; then
+  URL_FROM_ENV=1
+fi
+SHARED_URL=""
+if [ "$URL_EXPLICIT" -eq 0 ] && [ "$URL_FROM_ENV" -eq 0 ]; then
   SHARED_URL="$(_creds_read FORESIGHT_MCP_URL)"
   if [ -z "$SHARED_URL" ]; then SHARED_URL="$(_creds_read FORESIGHT_URL)"; fi
   if [ -n "$SHARED_URL" ]; then
@@ -107,11 +115,16 @@ if [ "$URL_EXPLICIT" -eq 0 ]; then
     HEALTH_URL="$(_foresight_endpoint "$FORESIGHT_URL" "/health")"
   fi
 fi
-if [ -z "$API_KEY" ]; then
+# Reuse a saved API key only when we are retaining the saved endpoint; an
+# explicit URL switch without --api-key must not send the old server's key.
+if [ -z "$API_KEY" ] && [ "$URL_EXPLICIT" -eq 0 ] && [ "$URL_FROM_ENV" -eq 0 ]; then
   API_KEY="$(_creds_read FORESIGHT_API_KEY)"
 fi
-if [ -z "$IDENTITY" ] && [ -z "$USER_ID" ]; then
+# Load identity and user id independently so both transports agree.
+if [ -z "$IDENTITY" ]; then
   IDENTITY="$(_creds_read FORESIGHT_IDENTITY)"
+fi
+if [ -z "$USER_ID" ]; then
   USER_ID="$(_creds_read FORESIGHT_USER_ID)"
 fi
 

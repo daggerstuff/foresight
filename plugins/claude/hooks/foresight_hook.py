@@ -589,6 +589,10 @@ def _cache_append(entry):
     Cache is dumped semi-often: entries older than cache_ttl_hours are
     dropped, and the file is trimmed back to cache_max_bytes from the tail.
     """
+    # Tag the entry with the endpoint + lane that owns it, so a flush under a
+    # different identity/endpoint does not upload someone else's captures.
+    if "_scope" not in entry:
+        entry = {**entry, "_scope": f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"}
     os.makedirs(CACHE_DIR, exist_ok=True)
     now = time.time()
     entries = []

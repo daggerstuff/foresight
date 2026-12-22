@@ -281,6 +281,10 @@ _ACTION_EVENTS = {
 
 
 def _cache_append(entry):
+    # Tag the entry with the endpoint + lane that owns it, so a flush under a
+    # different identity/endpoint does not upload someone else's captures.
+    if "_scope" not in entry:
+        entry = {**entry, "_scope": f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"}
     os.makedirs(CACHE_DIR, exist_ok=True)
     now = time.time()
     entries = []

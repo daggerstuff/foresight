@@ -666,6 +666,17 @@ def cache_dir(env: Mapping[str, str] | None = None) -> str:
     return os.path.join(environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "foresight")
 
 
+def cache_scope(credentials: Credentials | None = None) -> str:
+    """Scope tag (endpoint + lane) identifying which server/identity owns a capture."""
+    creds = credentials or resolve_credentials()
+    try:
+        base = creds.rest_url.rstrip("/")
+    except ForesightError:
+        base = creds.base_url.rstrip("/")
+    lane = creds.user_id or creds.lane
+    return f"{base}|{lane}"
+
+
 try:
     import fcntl as _fcntl
 except ImportError:  # Windows: advisory flock is unavailable
@@ -705,8 +716,11 @@ def cache_append(
     path: str | None = None,
     ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
     max_bytes: int = DEFAULT_CACHE_MAX_BYTES,
+    scope: str | None = None,
 ) -> None:
     """Append an entry to the local ephemeral cache (JSONL), pruning TTL/size."""
+    if "_scope" not in entry:
+        entry = {**entry, "_scope": scope if scope is not None else cache_scope()}
     cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
     with _CacheLock(cache_path):
         _cache_append_locked(entry, cache_path, ttl_hours=ttl_hours, max_bytes=max_bytes)
@@ -1090,25 +1104,20 @@ class ForesightClient:
         cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
         if not os.path.exists(cache_path):
             return 0
-        entries = cache_recent(sys.maxsize, path=cache_path)
+        my_scope = cache_scope(self.credentials)
+        all_entries = cache_recent(sys.maxsize, path=cache_path)
+        if not all_entries:
+            return 0
+        # Only flush captures belonging to this endpoint + lane; leave others
+        # for the client that owns them. Legacy unscoped entries are flushed.
+        entries = [e for e in all_entries if e.get("_scope") in (None, "", my_scope)]
+        others = [e for e in all_entries if e.get("_scope") not in (None, "", my_scope)]
         if not entries:
             return 0
         delivered = 0
         undelivered: list[dict[str, Any]] = []
         for entry in entries:
-            session = str(entry.get("session_id") or "foresight-session")
-            text = str(entry.get("text") or "").strip()
-            kind = str(entry.get("kind") or "")
-            if not text:
-                continue
-            if kind in ("precompact", "stop", "session-end", "postcompact"):
-                ok = self.capture_transcript(
-                    session,
-                    [{"role": "assistant", "content": text[:12000]}],
-                )
-            else:
-                ok = self.capture_text(text[:12000], session)
-            if ok:
+            if self._deliver_cached_entry(entry):
                 delivered += 1
             else:
                 undelivered.append(entry)
@@ -1121,7 +1130,7 @@ class ForesightClient:
             concurrent = [
                 entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
             ]
-            remaining = undelivered + concurrent
+            remaining = undelivered + others + concurrent
             if remaining:
                 parent = os.path.dirname(cache_path)
                 if parent:
@@ -1135,6 +1144,20 @@ class ForesightClient:
                 with suppress(OSError):
                     os.remove(cache_path)
         return delivered
+
+    def _deliver_cached_entry(self, entry: dict[str, Any]) -> bool:
+        """Deliver one cached capture; True when the server accepted it."""
+        session = str(entry.get("session_id") or "foresight-session")
+        text = str(entry.get("text") or "").strip()
+        kind = str(entry.get("kind") or "")
+        if not text:
+            return False
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            return self.capture_transcript(
+                session,
+                [{"role": "assistant", "content": text[:12000]}],
+            )
+        return self.capture_text(text[:12000], session)
 
     def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> str | None:
         """MCP ``tools/call`` against ``<base>/mcp``; returns joined text or None."""
