@@ -1,0 +1,25 @@
+plugins/gemini/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_47df9ab78332a0 327,334,374-376
+plugins/ohmypi/extension.ts
+  s_5f7aa124f48f64::t_72ee8818ece41c 59-64,66
+plugins/copilot/hook.js
+  s_5f7aa124f48f64::t_72ee8818ece41c 65-67,69
+plugins/opencode/autoinject.js
+  s_5f7aa124f48f64::t_72ee8818ece41c 64-66,68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f8529c694ced20b32a602b1c3fd1e3ff1b50eb8e",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
