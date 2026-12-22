@@ -860,6 +860,27 @@ class TestCacheAndFlush:
         assert "/session/transcript" in paths
         assert not path.exists()
 
+    def test_concurrent_flushes_do_not_double_deliver(self, stub_server, tmp_path):
+        base, handler = stub_server
+        handler.responses["/ui/api/capture"] = (http.HTTPStatus.OK, {})
+        path = tmp_path / "hook-cache.jsonl"
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        scope = sdk.cache_scope(client.credentials)
+        sdk.cache_append(
+            {"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "once"}, path=str(path), scope=scope
+        )
+        results: list[int] = []
+        threads = [
+            threading.Thread(target=lambda: results.append(client.flush_cache(path=str(path)))) for _ in range(2)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        captures = [p for p, _ in handler.requests if p == "/ui/api/capture"]
+        assert len(captures) == 1
+        assert sum(results) == 1
+
     def test_flush_cache_leaves_file_when_server_down(self, tmp_path):
         path = tmp_path / "hook-cache.jsonl"
         sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s", "text": "x"}, path=str(path))

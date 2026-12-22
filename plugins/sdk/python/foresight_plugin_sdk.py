@@ -1099,52 +1099,63 @@ class ForesightClient:
         ``/session/transcript`` so sessions started offline still land in the
         brain once the server returns. Fail-safe: undelivered entries stay in
         the cache and the return value counts only what the server accepted.
-        Entries appended by another process during delivery are preserved.
+        Entries are claimed atomically under the cache lock before delivery so
+        two concurrent flushes never upload the same capture twice.
         """
         cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
         if not os.path.exists(cache_path):
             return 0
-        my_scope = cache_scope(self.credentials)
-        all_entries = cache_recent(sys.maxsize, path=cache_path)
-        if not all_entries:
-            return 0
-        # Only flush captures belonging to this endpoint + lane; leave others
-        # for the client that owns them. Legacy unscoped entries are flushed.
-        # Only flush captures owned by this endpoint + lane. Entries for another
-        # scope (or unscoped legacy entries) are retained untouched.
-        entries = [e for e in all_entries if e.get("_scope") == my_scope]
-        if not entries:
+        claimed = self._claim_scope_entries(cache_path)
+        if not claimed:
             return 0
         delivered = 0
         undelivered: list[dict[str, Any]] = []
-        for entry in entries:
+        for entry in claimed:
             if self._deliver_cached_entry(entry):
                 delivered += 1
             else:
                 undelivered.append(entry)
-        # Re-read the file and keep only entries that arrived while we were
-        # delivering, plus our undelivered leftovers. Hold the cache lock so a
-        # writer cannot append between this read and the rewrite.
+        if undelivered:
+            self._restore_entries(cache_path, undelivered)
+        return delivered
+
+    def _claim_scope_entries(self, cache_path: str) -> list[dict[str, Any]]:
+        """Remove and return entries matching this client's scope, atomically."""
+        my_scope = cache_scope(self.credentials)
+        with _CacheLock(cache_path):
+            all_entries = cache_recent(sys.maxsize, path=cache_path)
+            claimed = [e for e in all_entries if e.get("_scope") == my_scope]
+            if not claimed:
+                return []
+            self._write_entries(cache_path, [e for e in all_entries if e.get("_scope") != my_scope])
+            return claimed
+
+    def _restore_entries(self, cache_path: str, entries: list[dict[str, Any]]) -> None:
+        """Add entries back to the cache (deduped) under the lock."""
         with _CacheLock(cache_path):
             current = cache_recent(sys.maxsize, path=cache_path)
-            seen = {json.dumps(entry, sort_keys=True, ensure_ascii=False) for entry in entries}
-            concurrent = [
-                entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
-            ]
-            remaining = undelivered + concurrent
-            if remaining:
-                parent = os.path.dirname(cache_path)
-                if parent:
-                    os.makedirs(parent, exist_ok=True)
-                with open(cache_path, "w", encoding="utf-8") as handle:
-                    for entry in remaining:
-                        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                with suppress(OSError):
-                    os.chmod(cache_path, 0o600)
-            else:
-                with suppress(OSError):
-                    os.remove(cache_path)
-        return delivered
+            existing = {json.dumps(e, sort_keys=True, ensure_ascii=False) for e in current}
+            for entry in entries:
+                key = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+                if key not in existing:
+                    current.append(entry)
+                    existing.add(key)
+            self._write_entries(cache_path, current)
+
+    @staticmethod
+    def _write_entries(cache_path: str, entries: list[dict[str, Any]]) -> None:
+        if not entries:
+            with suppress(OSError):
+                os.remove(cache_path)
+            return
+        parent = os.path.dirname(cache_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as handle:
+            for entry in entries:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with suppress(OSError):
+            os.chmod(cache_path, 0o600)
 
     def _deliver_cached_entry(self, entry: dict[str, Any]) -> bool:
         """Deliver one cached capture; True when the server accepted it."""
