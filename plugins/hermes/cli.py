@@ -326,13 +326,29 @@ def _cmd_test(_args: argparse.Namespace) -> None:
 _CACHE_TTL_SECONDS = 72 * 3600
 
 
-def _filter_fresh_cache_lines(raw_lines: list[str], now: float) -> list[str]:
-    """Return cache lines still within the documented 72h TTL."""
-    fresh: list[str] = []
+def _cache_scope_for(client: Any) -> str:
+    """Scope tag matching the hook/SDK format: endpoint|lane."""
+    base = str(getattr(client, "base_url", "") or "").rstrip("/")
+    lane = str(getattr(client, "user_id", "") or "")
+    return f"{base}|{lane}"
+
+
+def _partition_cache_lines(raw_lines: list[str], now: float, scope: str) -> tuple[list[str], list[str]]:
+    """Split lines into (deliverable, preserved).
+
+    Only entries owned by this endpoint|lane are deliverable; entries for
+    another scope (or unscoped legacy entries) are preserved untouched.
+    Expired entries in our scope are dropped.
+    """
+    deliverable: list[str] = []
+    preserved: list[str] = []
     for line in raw_lines:
         try:
             entry = json.loads(line)
         except ValueError:
+            continue
+        if entry.get("_scope") != scope:
+            preserved.append(line)
             continue
         try:
             ts = float(entry.get("ts") or 0)
@@ -340,8 +356,8 @@ def _filter_fresh_cache_lines(raw_lines: list[str], now: float) -> list[str]:
             ts = 0
         if ts and now - ts > _CACHE_TTL_SECONDS:
             continue
-        fresh.append(line)
-    return fresh
+        deliverable.append(line)
+    return deliverable, preserved
 
 
 def _send_cache_entry(client: Any, line: str) -> bool:
@@ -388,7 +404,8 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
         sys.stdout.write("\n  Local hook cache is empty — nothing to flush.\n\n")
         return
     raw_lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    lines = _filter_fresh_cache_lines(raw_lines, time.time())
+    scope = _cache_scope_for(client)
+    lines, preserved = _partition_cache_lines(raw_lines, time.time(), scope)
     delivered = 0
     undelivered: list[str] = []
     for line in lines:
@@ -398,13 +415,13 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
             undelivered.append(line)
     if delivered:
         client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
-    original = set(lines)
+    original = set(raw_lines)
     try:
         current = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     except OSError:
         current = []
     concurrent = [line for line in current if line not in original]
-    remaining = undelivered + concurrent
+    remaining = undelivered + preserved + concurrent
     if remaining:
         tmp = cache_path.with_suffix(".tmp")
         data = ("\n".join(remaining) + "\n").encode("utf-8")
