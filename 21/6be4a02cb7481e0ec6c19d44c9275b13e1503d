@@ -1,0 +1,30 @@
+plugins/codex/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_382d984cada2ca 373,385
+  s_5f7aa124f48f64::t_35ffd867cd93a2 390
+plugins/sdk/python/tests/test_plugin_sdk.py
+  s_5f7aa124f48f64::t_382d984cada2ca 787
+plugins/gemini/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_382d984cada2ca 409,421
+  s_5f7aa124f48f64::t_c3c1aae44b7764 426
+plugins/sdk/python/foresight_plugin_sdk.py
+  s_5f7aa124f48f64::t_382d984cada2ca 1070
+plugins/claude/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_382d984cada2ca 467,479
+  s_5f7aa124f48f64::t_0fb5b90fde466f 484
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "216be4a02cb7481e0ec6c19d44c9275b13e1503d",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
