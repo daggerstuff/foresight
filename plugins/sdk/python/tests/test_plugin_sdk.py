@@ -6,6 +6,7 @@ import http
 import importlib.util
 import json
 import os
+import pathlib
 import socket
 import subprocess
 import sys
@@ -860,6 +861,7 @@ class TestCacheAndFlush:
         assert "/session/transcript" in paths
         assert not path.exists()
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="_CacheLock uses flock, a no-op on Windows")
     def test_concurrent_flushes_do_not_double_deliver(self, stub_server, tmp_path):
         base, handler = stub_server
         handler.responses["/ui/api/capture"] = (http.HTTPStatus.OK, {})
@@ -897,8 +899,8 @@ class TestCacheAndFlush:
         path = tmp_path / "hook-cache.jsonl"
         client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
         scope = sdk.cache_scope(client.credentials)
-        # Simulate a crash after claiming: entry lives only in the journal.
-        journal = tmp_path / "hook-cache.jsonl.inflight"
+        # Simulate a crash after claiming: entry lives only in the per-scope journal.
+        journal = pathlib.Path(client._journal_path(str(path), scope))
         journal.write_text(
             json.dumps({"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "recover", "_scope": scope})
             + "\n"

@@ -1103,7 +1103,8 @@ class ForesightClient:
         two concurrent flushes never upload the same capture twice.
         """
         cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
-        self._recover_journal(cache_path)
+        scope = cache_scope(self.credentials)
+        self._recover_journal(cache_path, scope)
         if not os.path.exists(cache_path):
             return 0
         claimed = self._claim_scope_entries(cache_path)
@@ -1117,20 +1118,23 @@ class ForesightClient:
             else:
                 undelivered.append(entry)
         if undelivered:
-            self._restore_entries(cache_path, undelivered)
+            self._restore_entries(cache_path, undelivered, scope)
         else:
             with suppress(OSError):
-                os.remove(self._journal_path(cache_path))
+                os.remove(self._journal_path(cache_path, scope))
         return delivered
 
     @staticmethod
-    def _journal_path(cache_path: str) -> str:
-        return f"{cache_path}.inflight"
+    def _journal_path(cache_path: str, scope: str) -> str:
+        # One journal per endpoint|lane scope, so a concurrent flusher for a
+        # different scope never removes another scope's recovery journal.
+        digest = hashlib.sha256(scope.encode("utf-8", "replace")).hexdigest()[:16]
+        return f"{cache_path}.inflight.{digest}"
 
     @classmethod
-    def _recover_journal(cls, cache_path: str) -> None:
-        """Merge any leftover in-flight journal back into the cache (crash recovery)."""
-        journal = cls._journal_path(cache_path)
+    def _recover_journal(cls, cache_path: str, scope: str) -> None:
+        """Merge any leftover in-flight journal for this scope back into the cache."""
+        journal = cls._journal_path(cache_path, scope)
         if not os.path.exists(journal):
             return
         with _CacheLock(cache_path):
@@ -1153,11 +1157,11 @@ class ForesightClient:
             claimed = [e for e in all_entries if e.get("_scope") == my_scope]
             if not claimed:
                 return []
-            self._write_entries(self._journal_path(cache_path), claimed)
+            self._write_entries(self._journal_path(cache_path, my_scope), claimed)
             self._write_entries(cache_path, [e for e in all_entries if e.get("_scope") != my_scope])
             return claimed
 
-    def _restore_entries(self, cache_path: str, entries: list[dict[str, Any]]) -> None:
+    def _restore_entries(self, cache_path: str, entries: list[dict[str, Any]], scope: str) -> None:
         """Restore undelivered entries to the front of the cache and clear the journal."""
         with _CacheLock(cache_path):
             current = cache_recent(sys.maxsize, path=cache_path)
@@ -1170,7 +1174,7 @@ class ForesightClient:
                     existing.add(key)
             self._write_entries(cache_path, restored + current)
             with suppress(OSError):
-                os.remove(self._journal_path(cache_path))
+                os.remove(self._journal_path(cache_path, scope))
 
     @staticmethod
     def _write_entries(cache_path: str, entries: list[dict[str, Any]]) -> None:
