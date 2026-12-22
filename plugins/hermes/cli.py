@@ -101,7 +101,9 @@ def _get_client() -> _Client:
         or os.environ.get("FORESIGHT_IDENTITY", "")
         or str(cfg.get("identity") or "")
     )
-    lane = raw_user or (raw_identity.split("@", 1)[0] if raw_identity else "") or user_id
+    # Keep the lane empty when no identity was configured: the hook writers
+    # and SDK tag such captures with an empty lane.
+    lane = raw_user or (raw_identity.split("@", 1)[0] if raw_identity else "")
 
     client = _Client(base_url, api_key, user_id)
     client.lane = lane
@@ -341,8 +343,11 @@ _CACHE_TTL_SECONDS = 72 * 3600
 
 
 def _cache_lane(client: Any) -> str:
-    """Lane matching the hook cache writers (identity prefix before "@")."""
-    return str(getattr(client, "lane", "") or getattr(client, "user_id", "") or "")
+    """Lane matching the hook cache writers (identity prefix before "@", may be empty)."""
+    lane = getattr(client, "lane", None)
+    if lane is not None:
+        return str(lane)
+    return str(getattr(client, "user_id", "") or "")
 
 
 def _cache_scope_for(client: Any) -> str:
