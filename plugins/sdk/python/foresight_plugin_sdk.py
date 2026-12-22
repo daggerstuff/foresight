@@ -1067,9 +1067,7 @@ class ForesightClient:
         # than unlinking first) means a concurrent append is never lost.
         current = cache_recent(sys.maxsize, path=cache_path)
         seen = {json.dumps(entry, sort_keys=True, ensure_ascii=False) for entry in entries}
-        concurrent = [
-            entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
-        ]
+        concurrent = [entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen]
         remaining = undelivered + concurrent
         if remaining:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)

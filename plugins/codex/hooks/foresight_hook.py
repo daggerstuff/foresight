@@ -370,6 +370,7 @@ def _track_event(event, *, surface="codex", latency_ms=None, fields=None):
     """
     if _sdk is None:
         return
+
     def _send():
         with suppress(Exception):
             client = _sdk.ForesightClient(
@@ -381,9 +382,11 @@ def _track_event(event, *, surface="codex", latency_ms=None, fields=None):
                 )
             )
             client.track_event(event, plugin="codex", surface=surface, latency_ms=latency_ms, fields=fields)
+
     thread = threading.Thread(target=_send, daemon=True)
     thread.start()
     thread.join(timeout=0.3)
+
 
 def _recall_block(query):
     """Return the continuity-context block for ``query``, or "" on any failure."""

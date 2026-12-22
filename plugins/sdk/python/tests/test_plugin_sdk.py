@@ -784,9 +784,7 @@ class TestMarkersAndGating:
     def test_recall_scores_and_block_count(self):
         expected_score = 0.4
         expected_blocks = 3
-        formatted, score = sdk.recall_scores(
-            {"formatted": "x", "memories": [{"combined_score": expected_score}]}
-        )
+        formatted, score = sdk.recall_scores({"formatted": "x", "memories": [{"combined_score": expected_score}]})
         assert formatted == "x"
         assert score == expected_score
         blocks = {"context_blocks": {"pre_prompt": [1, 2], "post_prompt": [3]}}

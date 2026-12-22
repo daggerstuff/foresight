@@ -464,6 +464,7 @@ def _track_event(event, *, surface="claude-code", latency_ms=None, fields=None):
     """
     if _sdk is None:
         return
+
     def _send():
         with suppress(Exception):
             client = _sdk.ForesightClient(
@@ -475,9 +476,11 @@ def _track_event(event, *, surface="claude-code", latency_ms=None, fields=None):
                 )
             )
             client.track_event(event, plugin="claude", surface=surface, latency_ms=latency_ms, fields=fields)
+
     thread = threading.Thread(target=_send, daemon=True)
     thread.start()
     thread.join(timeout=0.3)
+
 
 def _recall_and_record(query: str) -> dict[str, Any] | None:
     """Run one recall, record gating + benefit telemetry, return the parsed pieces.
