@@ -26,12 +26,16 @@ def write_credentials() -> None:
         updates["FORESIGHT_USER_ID"] = _clean_value(os.environ["USER_ID"])
     if os.environ.get("MCP_URL"):
         updates["FORESIGHT_MCP_URL"] = _clean_value(os.environ["MCP_URL"])
+    clear_key = os.environ.get("CLEAR_API_KEY") == "1" and not os.environ.get("API_KEY")
 
     lines = []
     seen = set()
     if p.exists():
         for line in p.read_text().splitlines():
             m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+            if m and clear_key and m.group(1) == "FORESIGHT_API_KEY":
+                seen.add(m.group(1))
+                continue
             if m and m.group(1) in updates:
                 lines.append(f"{m.group(1)}={updates[m.group(1)]}")
                 seen.add(m.group(1))

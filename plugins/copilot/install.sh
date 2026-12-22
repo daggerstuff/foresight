@@ -129,7 +129,9 @@ if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "
     mkdir -p "$CREDS_DIR"
     touch "$CREDS_FILE"
     chmod 600 "$CREDS_FILE"
-    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" USER_ID="$USER_ID" MCP_URL="$PERSIST_URL" \
+    CLEAR_KEY=0
+    if [ "$URL_EXPLICIT" -eq 1 ] && [ -z "$API_KEY" ]; then CLEAR_KEY=1; fi
+    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" USER_ID="$USER_ID" MCP_URL="$PERSIST_URL" CLEAR_API_KEY="$CLEAR_KEY" \
       python3 "$PLUGIN_DIR/install_support.py" credentials
     _ok "Wrote credentials to $CREDS_FILE"
   fi
