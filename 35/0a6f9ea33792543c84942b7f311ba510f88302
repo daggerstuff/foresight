@@ -1,0 +1,25 @@
+plugins/ohmypi/install_support.py
+  s_5f7aa124f48f64::t_b997c628f9a846 28,35-37
+plugins/copilot/install.sh
+  s_5f7aa124f48f64::t_b997c628f9a846 132-134
+plugins/copilot/install_support.py
+  s_5f7aa124f48f64::t_b997c628f9a846 29,36-38
+plugins/ohmypi/install.sh
+  s_5f7aa124f48f64::t_b997c628f9a846 131-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "350a6f9ea33792543c84942b7f311ba510f88302",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
