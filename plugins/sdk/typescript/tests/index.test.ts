@@ -658,6 +658,14 @@ describe('scrubbing, markers, gating, recall', () => {
     const out = scrubSecrets(`password: ${secret}`)
     expect(out).not.toContain(secret)
     expect(out).toContain('[REDACTED-SECRET]')
+    // Short values and non-word characters are also redacted.
+    for (const raw of ['password=hunter2', 'PASSWORD=Summer2024!', 'token=abc123def']) {
+      const scrubbed = scrubSecrets(raw)
+      expect(scrubbed).toContain('[REDACTED-SECRET]')
+      expect(scrubbed).not.toContain('hunter2')
+      expect(scrubbed).not.toContain('Summer2024!')
+      expect(scrubbed).not.toContain('abc123def')
+    }
   })
 
   it('formatRecallMarker and formatCaptureMarker follow the telemetry standard', () => {

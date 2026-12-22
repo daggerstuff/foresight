@@ -67,20 +67,28 @@ function loadCredentials(): OmpCredentials {
   }
 }
 
-function restUrl(baseUrl: string, path: string): string {
-  const url = new URL(baseUrl)
-  const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
-  url.pathname = `${root}${path}`
-  url.hash = ''
-  return url.toString()
+function restUrl(baseUrl: string, path: string): string | null {
+  try {
+    const url = new URL(baseUrl)
+    const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
+    url.pathname = `${root}${path}`
+    url.hash = ''
+    return url.toString()
+  } catch {
+    return null
+  }
 }
 
-function mcpUrl(baseUrl: string): string {
-  const url = new URL(baseUrl)
-  const path = url.pathname.replace(/\/+$/, '')
-  url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
-  url.hash = ''
-  return url.toString()
+function mcpUrl(baseUrl: string): string | null {
+  try {
+    const url = new URL(baseUrl)
+    const path = url.pathname.replace(/\/+$/, '')
+    url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
+    url.hash = ''
+    return url.toString()
+  } catch {
+    return null
+  }
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -122,7 +130,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s"',;]{4,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -170,18 +178,20 @@ interface OmpPluginApi {
 }
 
 async function postJson<T = unknown>(
-  url: string,
+  url: string | null,
   payload: unknown,
   creds: OmpCredentials,
   timeoutMs = REQUEST_TIMEOUT_MS,
   extraHeaders: Record<string, string> = {},
 ): Promise<T | null> {
   try {
+    if (!url) return null
     assertCredentialTransport(url, Boolean(creds.apiKey))
     const response = await fetch(url, {
       method: 'POST',
       headers: { ...authHeaders(creds), ...extraHeaders },
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) {
@@ -240,8 +250,9 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
 
   // 1. Before the agent starts a turn, retrieve and inject relevant context.
   // `before_agent_start` can return a system prompt extension; `agent_start` is
-  // notification-only and cannot alter the prompt.
-  pi.on('before_agent_start', async (_event: unknown, ctx: OmpContext) => {
+  // notification-only and cannot alter the prompt. The returned `systemPrompt`
+  // REPLACES the host's prompt, so preserve the incoming prompt and append.
+  pi.on('before_agent_start', async (event: unknown, ctx: OmpContext) => {
     const started = Date.now()
     try {
       const res = await postJson<InjectResponse>(
@@ -270,7 +281,13 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
           },
           Date.now() - started,
         )
-        return { systemPrompt: block }
+        const hostPrompt =
+          event && typeof event === 'object' && 'systemPrompt' in event
+            ? String((event as { systemPrompt?: unknown }).systemPrompt ?? '')
+            : ''
+        return {
+          systemPrompt: hostPrompt ? `${hostPrompt}\n\n${block}` : block,
+        }
       }
       void trackEvent(creds, 'recall.empty', undefined, Date.now() - started)
     } catch {

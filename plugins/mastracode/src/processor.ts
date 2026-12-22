@@ -191,6 +191,13 @@ export function createForesightProcessor(
                 },
                 config,
               )
+              // Preserve standing static/safety context even when memories are gated.
+              if (recall.staticAndSafety) {
+                sysList.push({
+                  role: 'system',
+                  content: formatRecallBlock(recall.staticAndSafety),
+                } as unknown as (typeof sysList)[number])
+              }
             } else {
               state.lastInjectedQuery = userQuery
               state.lastInjectedAt = Date.now()

@@ -73,19 +73,27 @@ function loadCredentials() {
 }
 
 function restUrl(baseUrl, path) {
-  const url = new URL(baseUrl)
-  const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
-  url.pathname = `${root}${path}`
-  url.hash = ''
-  return url.toString()
+  try {
+    const url = new URL(baseUrl)
+    const root = url.pathname.replace(/\/+$/, '').replace(/\/mcp$/, '')
+    url.pathname = `${root}${path}`
+    url.hash = ''
+    return url.toString()
+  } catch {
+    return null
+  }
 }
 
 function mcpUrl(baseUrl) {
-  const url = new URL(baseUrl)
-  const path = url.pathname.replace(/\/+$/, '')
-  url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
-  url.hash = ''
-  return url.toString()
+  try {
+    const url = new URL(baseUrl)
+    const path = url.pathname.replace(/\/+$/, '')
+    url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`
+    url.hash = ''
+    return url.toString()
+  } catch {
+    return null
+  }
 }
 
 function isLoopbackHost(hostname) {
@@ -128,7 +136,7 @@ const SECRET_PATTERNS = [
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s"',;]{4,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -202,12 +210,18 @@ function mcpResultText(result) {
 }
 
 // Issue a request and read its body inside the same abort window so a stalled
-// response body cannot hang the hook after the headers arrive.
+// response body cannot hang the hook after the headers arrive. Redirects are
+// refused: a 307/308 would replay the credential-bearing body to a new origin
+// without re-checking the transport guard.
 async function fetchBody(url, init, timeoutMs, read) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const resp = await fetch(url, { ...init, signal: controller.signal })
+    const resp = await fetch(url, {
+      ...init,
+      redirect: 'error',
+      signal: controller.signal,
+    })
     if (!resp.ok) return null
     return await read(resp)
   } finally {
@@ -217,6 +231,7 @@ async function fetchBody(url, init, timeoutMs, read) {
 
 async function postJson(url, payload, creds, timeoutMs = REQUEST_TIMEOUT_MS) {
   try {
+    if (!url) return null
     assertCredentialTransport(url, Boolean(creds.apiKey))
     return await fetchBody(
       url,
@@ -250,6 +265,7 @@ async function mcpStatelessCall(toolName, args, creds) {
   if (creds.apiKey) meta.api_key = creds.apiKey
   try {
     const target = mcpUrl(creds.baseUrl)
+    if (!target) return null
     assertCredentialTransport(target, Boolean(creds.apiKey))
     return await fetchBody(
       target,
@@ -284,6 +300,7 @@ async function mcpStatelessCall(toolName, args, creds) {
 async function mcpLegacyCall(toolName, args, creds) {
   try {
     const target = mcpUrl(creds.baseUrl)
+    if (!target) return null
     assertCredentialTransport(target, Boolean(creds.apiKey))
     const init = await fetchBody(
       target,

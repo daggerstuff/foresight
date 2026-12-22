@@ -487,11 +487,11 @@ _SECRET_PATTERNS = [
     re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis|amqp|mssql):\/\/[^\s:@]+:[^\s:@]+@[^\s\/]+"),
     re.compile(
         r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)[\"']?\s*[:=]\s*"
-        r"(?:\"(?:\\[\s\S]|[^\"\\]){8,}\"|'(?:\\[\s\S]|[^'\\]){8,}'|[A-Za-z0-9_\-./+=]{16,})"
+        r"(?:\"(?:\\[\s\S]|[^\"\\]){4,}\"|'(?:\\[\s\S]|[^'\\]){4,}'|[A-Za-z0-9_\-./+=]{8,})"
     ),
     re.compile(
-        r"(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd)[\"']?\s*[:=]\s*"
-        r"(?:\"(?:\\[\s\S]|[^\"\\]){8,}\"|'(?:\\[\s\S]|[^'\\]){8,}'|[^\s\"']{8,})"
+        r"(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd|token|secret)[\"']?\s*[:=]\s*"
+        r"(?:\"(?:\\[\s\S]|[^\"\\]){4,}\"|'(?:\\[\s\S]|[^'\\]){4,}'|[^\s\"',;]{4,})"
     ),
 ]
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")

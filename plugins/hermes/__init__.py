@@ -180,7 +180,7 @@ _LOCAL_SECRET_PATTERNS = [
     re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
     re.compile(
         r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)"
-        r"[\"']?\s*[:=]\s*(?:\"[^\"]{8,}\"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})"
+        r"[\"']?\s*[:=]\s*(?:\"[^\"]{4,}\"|'[^']{4,}'|[^\s\"',;]{4,})"
     ),
 ]
 

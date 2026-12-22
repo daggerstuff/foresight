@@ -110,7 +110,7 @@ Status: ✅ native plugin · 🔌 MCP/REST wiring only · 📋 planned (P-FOR-58
 | `mastracode` | ✅ `/mcp` tools/call | ✅ REST | — | ✅ TS plugin | 📋 | ✅ processOutputResult | `plugins/mastracode` |
 | `opencode` | ✅ | ✅ autoinject | — | ✅ JS plugin | ✅ telemetry events | ✅ turn capture | `plugins/opencode` |
 | `copilot` | — | ✅ hooks | — | — | ✅ `status`/`doctor` | ✅ sessionEnd | `plugins/copilot` |
-| `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` + rules/skills | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompress | `plugins/gemini` |
+| `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` (gemini-cli) + rules/skills (antigravity) | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompress | `plugins/gemini` |
 | `codex` | ✅ `config.toml` | ✅ hooks + `flush` | ✅ `AGENTS.md` + skill | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompact | `plugins/codex` |
 | `omo` | 📋 | 📋 | 📋 | 📋 | 📋 | 📋 | FOR-76 |
 | `deepseek-harness` | 📋 | 📋 | 📋 | 📋 dsh-market | 📋 | 📋 | FOR-77 (pairs with FOR-29) |

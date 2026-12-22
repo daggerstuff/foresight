@@ -36,8 +36,14 @@ def write_credentials() -> None:
 
 
 def _ps_path(path: str) -> str:
-    """Escape a POSIX path for a PowerShell double-quoted string."""
-    return path.replace('"', '`"')
+    """Native Windows path for a PowerShell entry, escaped for a double-quoted string.
+
+    On POSIX the path is left as-is; on Windows (or when a ``cygpath``-style
+    drive path is available) backslashes are doubled for JSON and quotes are
+    escaped for PowerShell.
+    """
+    native = path.replace("/", "\\") if os.name == "nt" else path
+    return native.replace('"', '`"')
 
 
 def render_hooks() -> None:
@@ -45,10 +51,15 @@ def render_hooks() -> None:
     fragment = json.loads(pathlib.Path(os.environ["FRAGMENT_SRC"]).read_text(encoding="utf-8"))
     hook_dest = os.environ["HOOK_DEST"]
     hook_ps = _ps_path(hook_dest)
-    rendered = json.dumps(fragment, indent=2).replace("@@HOOK_PATH@@", hook_dest).replace("@@HOOK_PATH_PS@@", hook_ps)
+    # Substitute BEFORE serialization so JSON escaping of backslashes/quotes is
+    # handled by json.dumps rather than string replacement on encoded output.
+    rendered_text = json.dumps(fragment, indent=2)
+    rendered_text = rendered_text.replace("@@HOOK_PATH_PS@@", json.dumps(hook_ps)[1:-1]).replace(
+        "@@HOOK_PATH@@", json.dumps(hook_dest)[1:-1]
+    )
     out = pathlib.Path(os.environ["HOOK_JSON"])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(rendered + "\n", encoding="utf-8")
+    out.write_text(rendered_text + "\n", encoding="utf-8")
 
 
 COMMANDS = {

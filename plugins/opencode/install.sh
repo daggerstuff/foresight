@@ -93,10 +93,9 @@ CREDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/foresight"
 CREDS_FILE="$CREDS_DIR/credentials.env"
 # Persist the selected endpoint whenever it differs from the default, so the
 # installed runtime honors --url even when FORESIGHT_MCP_URL is not exported.
-PERSIST_URL=""
-if [ "$FORESIGHT_URL" != "http://127.0.0.1:8764" ]; then
-  PERSIST_URL="$MCP_URL"
-fi
+# Always write FORESIGHT_MCP_URL: a non-default --url is persisted, and the
+# default clears any stale endpoint left by an earlier --url install.
+PERSIST_URL="$MCP_URL"
 if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "$PERSIST_URL" ]; }; then
   if [ "$DRY_RUN" -eq 1 ]; then
     printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY, FORESIGHT_MCP_URL)\n" "$CREDS_FILE"

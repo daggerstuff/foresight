@@ -9,6 +9,7 @@
 
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -111,7 +112,7 @@ const SECRET_PATTERNS = [
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED-SECRET]'],
   [/\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, '[REDACTED-SECRET]'],
   [
-    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{8,}"|'[^']{8,}'|[A-Za-z0-9_\-./+=]{16,})/gi,
+    /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s"',;]{4,})/gi,
     '[REDACTED-SECRET]',
   ],
 ]
@@ -224,12 +225,13 @@ function stagePrompt(sessionId, prompt) {
   if (!prompt) return
   try {
     const path = stagePath(sessionId)
-    mkdirSync(dirname(path), { recursive: true })
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     appendFileSync(
       path,
       `${JSON.stringify({ role: 'user', content: prompt.slice(0, 4000) })}\n`,
-      'utf8',
+      { encoding: 'utf8', mode: 0o600 },
     )
+    chmodSync(path, 0o600)
   } catch {
     // Staging is best-effort; never break the hook.
   }
@@ -266,7 +268,9 @@ async function main() {
 
   if (isStatus) {
     try {
-      const response = await fetch(restUrl(creds.baseUrl, '/health'), {
+      const healthUrl = restUrl(creds.baseUrl, '/health')
+      assertCredentialTransport(healthUrl, Boolean(creds.apiKey))
+      const response = await fetch(healthUrl, {
         headers: authHeaders(creds),
         signal: AbortSignal.timeout(5000),
       })

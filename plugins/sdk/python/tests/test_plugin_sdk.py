@@ -726,6 +726,16 @@ class TestScrubbing:
         # Short body (below the old parser thresholds) is still redacted.
         assert "ABCD" not in sdk.scrub_secrets(f"{header}\nABCD")
 
+    def test_scrub_secrets_redacts_short_password_and_token(self):
+        for raw, value in (
+            ("password=hunter2", "hunter2"),
+            ("PASSWORD=Summer2024!", "Summer2024!"),
+            ("token=abc123def", "abc123def"),
+        ):
+            scrubbed = sdk.scrub_secrets(raw)
+            assert value not in scrubbed
+            assert "[REDACTED-SECRET]" in scrubbed
+
     def test_scrub_secrets_redacts_quoted_aws_secret(self):
         secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         for raw in (f"aws_secret_access_key={secret}", f'"aws_secret_access_key": "{secret}"'):

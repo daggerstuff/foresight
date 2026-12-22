@@ -5,7 +5,6 @@ Mutates the OpenCode config (opencode.json / opencode.jsonc) to register the
 Foresight MCP server and autoinject plugin, and writes shared hook credentials.
 """
 
-import contextlib
 import json
 import os
 import pathlib
@@ -18,7 +17,8 @@ def _strip_jsonc(text: str) -> str:
 
     A naive line filter breaks on inline comments (``"model": "x" // note``)
     and block comments; this scans character-by-character so strings containing
-    ``//`` (e.g. URLs) are preserved.
+    ``//`` (e.g. URLs) are preserved. Trailing commas are removed with the same
+    string-aware pass so a literal ``",}"`` inside a value is never rewritten.
     """
     out: list[str] = []
     i = 0
@@ -29,12 +29,7 @@ def _strip_jsonc(text: str) -> str:
         ch = text[i]
         if in_string:
             out.append(ch)
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
+            escape, in_string = _string_state(ch, escape, in_string)
             i += 1
             continue
         if ch == '"':
@@ -52,12 +47,31 @@ def _strip_jsonc(text: str) -> str:
                 i += 1
             i += 2
             continue
+        if ch == "," and _is_trailing_comma(text, i):
+            i += 1
+            continue
         out.append(ch)
         i += 1
-    cleaned = "".join(out)
-    # Remove trailing commas before } or ] (only outside strings; a simple
-    # regex is safe enough here because JSON keys/values rarely end in ",}").
-    return re.sub(r",(\s*[}\]])", r"\1", cleaned)
+    return "".join(out)
+
+
+def _string_state(ch: str, escape: bool, in_string: bool) -> tuple[bool, bool]:
+    """Advance (escape, in_string) for one character inside a JSON string."""
+    if escape:
+        return False, in_string
+    if ch == "\\":
+        return True, in_string
+    if ch == '"':
+        return False, False
+    return False, in_string
+
+
+def _is_trailing_comma(text: str, index: int) -> bool:
+    """True when the comma at ``index`` is followed (past whitespace) by } or ]."""
+    j = index + 1
+    while j < len(text) and text[j] in " \t\r\n":
+        j += 1
+    return j < len(text) and text[j] in "}]"
 
 
 def _load_jsonc(path: pathlib.Path) -> dict:
@@ -77,10 +91,16 @@ def _load_jsonc(path: pathlib.Path) -> dict:
 
 def _dump(path: pathlib.Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    # The config can carry a plaintext bearer token; keep it owner-only.
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o600)
+    payload = json.dumps(data, indent=2) + "\n"
+    # The config can carry a plaintext bearer token: create the file owner-only
+    # before writing so it is never briefly world-readable, and let a chmod
+    # failure surface instead of hiding it.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, payload.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
 
 
 def write_credentials() -> None:

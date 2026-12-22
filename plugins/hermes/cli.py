@@ -366,10 +366,17 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
             undelivered.append(line)
     if delivered:
         client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
-    # Keep any entry that was not accepted by the server; only remove the cache
-    # when everything flushed.
-    if undelivered:
-        cache_path.write_text("\n".join(undelivered) + "\n", encoding="utf-8")
+    # Re-read the file to preserve entries another hook appended while this
+    # flush was in flight, then keep undelivered originals plus those new lines.
+    original = set(lines)
+    try:
+        current = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        current = []
+    concurrent = [line for line in current if line not in original]
+    remaining = undelivered + concurrent
+    if remaining:
+        cache_path.write_text("\n".join(remaining) + "\n", encoding="utf-8")
     else:
         cache_path.unlink(missing_ok=True)
     sys.stdout.write(f"\n  Flushed {delivered}/{len(lines)} cached capture(s) to {client.base_url}.\n\n")
