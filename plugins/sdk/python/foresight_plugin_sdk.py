@@ -1103,6 +1103,7 @@ class ForesightClient:
         two concurrent flushes never upload the same capture twice.
         """
         cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+        self._recover_journal(cache_path)
         if not os.path.exists(cache_path):
             return 0
         claimed = self._claim_scope_entries(cache_path)
@@ -1117,30 +1118,59 @@ class ForesightClient:
                 undelivered.append(entry)
         if undelivered:
             self._restore_entries(cache_path, undelivered)
+        else:
+            with suppress(OSError):
+                os.remove(self._journal_path(cache_path))
         return delivered
 
+    @staticmethod
+    def _journal_path(cache_path: str) -> str:
+        return f"{cache_path}.inflight"
+
+    @classmethod
+    def _recover_journal(cls, cache_path: str) -> None:
+        """Merge any leftover in-flight journal back into the cache (crash recovery)."""
+        journal = cls._journal_path(cache_path)
+        if not os.path.exists(journal):
+            return
+        with _CacheLock(cache_path):
+            pending = cache_recent(sys.maxsize, path=journal)
+            if pending:
+                current = cache_recent(sys.maxsize, path=cache_path)
+                cls._write_entries(cache_path, pending + current)
+            with suppress(OSError):
+                os.remove(journal)
+
     def _claim_scope_entries(self, cache_path: str) -> list[dict[str, Any]]:
-        """Remove and return entries matching this client's scope, atomically."""
+        """Remove and return entries matching this client's scope, atomically.
+
+        Claimed entries are written to a durable in-flight journal before they
+        are removed from the cache, so an interrupted flush can be recovered.
+        """
         my_scope = cache_scope(self.credentials)
         with _CacheLock(cache_path):
             all_entries = cache_recent(sys.maxsize, path=cache_path)
             claimed = [e for e in all_entries if e.get("_scope") == my_scope]
             if not claimed:
                 return []
+            self._write_entries(self._journal_path(cache_path), claimed)
             self._write_entries(cache_path, [e for e in all_entries if e.get("_scope") != my_scope])
             return claimed
 
     def _restore_entries(self, cache_path: str, entries: list[dict[str, Any]]) -> None:
-        """Add entries back to the cache (deduped) under the lock."""
+        """Restore undelivered entries to the front of the cache and clear the journal."""
         with _CacheLock(cache_path):
             current = cache_recent(sys.maxsize, path=cache_path)
             existing = {json.dumps(e, sort_keys=True, ensure_ascii=False) for e in current}
+            restored = []
             for entry in entries:
                 key = json.dumps(entry, sort_keys=True, ensure_ascii=False)
                 if key not in existing:
-                    current.append(entry)
+                    restored.append(entry)
                     existing.add(key)
-            self._write_entries(cache_path, current)
+            self._write_entries(cache_path, restored + current)
+            with suppress(OSError):
+                os.remove(self._journal_path(cache_path))
 
     @staticmethod
     def _write_entries(cache_path: str, entries: list[dict[str, Any]]) -> None:

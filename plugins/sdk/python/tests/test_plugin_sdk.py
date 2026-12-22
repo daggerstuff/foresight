@@ -870,16 +870,42 @@ class TestCacheAndFlush:
             {"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "once"}, path=str(path), scope=scope
         )
         results: list[int] = []
-        threads = [
-            threading.Thread(target=lambda: results.append(client.flush_cache(path=str(path)))) for _ in range(2)
-        ]
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(2)
+
+        def worker() -> None:
+            try:
+                barrier.wait(timeout=5)
+                results.append(client.flush_cache(path=str(path)))
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=5)
+            t.join(timeout=10)
+            assert not t.is_alive(), "flush thread did not finish"
+        assert not errors, errors
         captures = [p for p, _ in handler.requests if p == "/ui/api/capture"]
         assert len(captures) == 1
         assert sum(results) == 1
+
+    def test_flush_recovers_inflight_journal(self, stub_server, tmp_path):
+        base, handler = stub_server
+        handler.responses["/ui/api/capture"] = (http.HTTPStatus.OK, {})
+        path = tmp_path / "hook-cache.jsonl"
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        scope = sdk.cache_scope(client.credentials)
+        # Simulate a crash after claiming: entry lives only in the journal.
+        journal = tmp_path / "hook-cache.jsonl.inflight"
+        journal.write_text(
+            json.dumps({"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "recover", "_scope": scope})
+            + "\n"
+        )
+        assert client.flush_cache(path=str(path)) == 1
+        assert not journal.exists()
+        assert any(p == "/ui/api/capture" for p, _ in handler.requests)
 
     def test_flush_cache_leaves_file_when_server_down(self, tmp_path):
         path = tmp_path / "hook-cache.jsonl"
