@@ -1,0 +1,83 @@
+{
+  "specVersion": 1,
+  "name": "Foresight for GitHub Copilot CLI",
+  "id": "copilot",
+  "version": "2.0.0",
+  "description": "Persistent memory for GitHub Copilot CLI \u2014 sessionStart/userPromptSubmitted recall, sessionEnd transcript capture, credential scrubbing, and status/doctor.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": [
+    "copilot"
+  ],
+  "surfaces": [
+    "rest",
+    "hooks"
+  ],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": [
+      "http"
+    ],
+    "capabilities": [
+      "context.inject",
+      "capture.transcript",
+      "status.health",
+      "telemetry.gating"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "hook",
+      "path": "hook.js",
+      "surface": "hooks",
+      "description": "Copilot CLI hook implementation (sessionstart/prompt/sessionend/status/doctor)"
+    },
+    {
+      "type": "hook",
+      "path": "hooks.json",
+      "surface": "hooks",
+      "description": "Hook registration fragment merged into ~/.copilot/hooks/foresight.json"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for GitHub Copilot CLI"
+    },
+    {
+      "type": "docs",
+      "path": "README.md"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": [
+      "FORESIGHT_API_KEY",
+      "FORESIGHT_IDENTITY",
+      "FORESIGHT_USER_ID",
+      "FORESIGHT_MCP_URL"
+    ]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the installed hook + hooks.json from ~/.copilot/hooks/. Leaves credentials.env in place."
+  },
+  "keywords": [
+    "memory",
+    "copilot",
+    "hooks",
+    "recall"
+  ]
+}

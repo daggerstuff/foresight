@@ -1,6 +1,6 @@
 {
   "name": "mastracode-plugin-foresight",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Foresight persistent memory, zero-touch continuity context injection, and background turn distillation for Mastra Code.",
   "type": "module",
   "main": "./src/index.ts",

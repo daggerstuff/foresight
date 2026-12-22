@@ -9,6 +9,11 @@
 export const FORESIGHT_DEFAULT_URL = 'http://127.0.0.1:8764'
 export const FORESIGHT_MCP_PROTOCOL_VERSION = '2026-07-28'
 export const DEFAULT_TIMEOUT_MS = 12000
+export const RECALL_BLOCK_START = '[FORESIGHT CONTINUITY CONTEXT]'
+export const RECALL_BLOCK_END = '[/FORESIGHT CONTINUITY CONTEXT]'
+export const DEFAULT_GATING_THRESHOLD = 0.015
+export const DEFAULT_CACHE_TTL_HOURS = 72
+export const DEFAULT_CACHE_MAX_BYTES = 2 * 1024 * 1024
 
 export class ForesightError extends Error {}
 
@@ -492,10 +497,39 @@ export async function fetchInjectContext(
   query: string,
   config?: ForesightClientConfig,
 ): Promise<string | null> {
+  const recall = await fetchRecall(query, config)
+  return recall?.formatted ?? null
+}
+
+export interface RecallResult {
+  formatted: string
+  /** Top relevance score; `null` when the fallback path could not report one. */
+  topScore: number | null
+  memories: unknown[]
+  blocks: number
+  staticAndSafety: string
+  gated: boolean
+  latencyMs: number
+}
+
+/**
+ * Structured recall: returns formatted text plus counts/scores for benefit
+ * markers and gated-recall decisions. Resolves `null` when the server is
+ * unreachable or returns nothing.
+ */
+export async function fetchRecall(
+  query: string,
+  config?: ForesightClientConfig,
+  options?: { maxMemories?: number },
+): Promise<RecallResult | null> {
+  const started = Date.now()
   // One credential load for both attempts: each load re-reads credentials.env,
   // and the fallback must read the identical lane the REST call used.
   const credentials = await loadCredentials(config)
-  // 1. Native REST inject endpoint first (ultra-fast single roundtrip)
+  const maxMemories = options?.maxMemories ?? 6
+  // 1. Native REST inject endpoint first (ultra-fast single roundtrip).
+  // The handler reads `text` and always returns details (`include_details`
+  // equivalent is baked in), so counts/scores come from the REST response.
   const rest = await postPath(
     '/ui/api/inject',
     { text: query },
@@ -504,25 +538,189 @@ export async function fetchInjectContext(
     credentials,
   )
   if (rest && rest.status >= 200 && rest.status < 300) {
-    const data = rest.data as { formatted?: unknown } | null
-    if (data && typeof data.formatted === 'string') {
-      const formatted = data.formatted.trim()
-      if (formatted) return formatted
+    const data = rest.data as {
+      formatted?: unknown
+      top_score?: unknown
+      memories?: unknown
+      context_blocks?: unknown
+      static_and_safety?: unknown
+    } | null
+    if (data && typeof data.formatted === 'string' && data.formatted.trim()) {
+      const memories = Array.isArray(data.memories) ? data.memories : []
+      const topScore =
+        typeof data.top_score === 'number'
+          ? data.top_score
+          : memoryScore(memories[0])
+      return {
+        formatted: data.formatted.trim(),
+        topScore,
+        memories,
+        blocks: countBlocks(data.context_blocks),
+        staticAndSafety:
+          typeof data.static_and_safety === 'string'
+            ? data.static_and_safety.trim()
+            : '',
+        gated: false,
+        latencyMs: Date.now() - started,
+      }
     }
   }
 
   // 2. Fallback to MCP tools/call inject_context
-  return await mcpCall(
+  const fallback = await mcpCall(
     'inject_context',
     {
       conversation_text: query,
-      max_memories: 6,
+      max_memories: maxMemories,
       min_relevance: 0.01,
       ...laneArgs(credentials),
     },
     config,
     credentials,
   )
+  if (!fallback || !fallback.trim()) return null
+  return {
+    formatted: fallback.trim(),
+    topScore: null,
+    memories: [],
+    blocks: 0,
+    staticAndSafety: '',
+    gated: false,
+    latencyMs: Date.now() - started,
+  }
+}
+
+function memoryScore(memory: unknown): number {
+  if (!memory || typeof memory !== 'object') return 0
+  const value = (memory as { combined_score?: unknown }).combined_score
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function countBlocks(blocks: unknown): number {
+  if (Array.isArray(blocks)) return blocks.length
+  if (blocks && typeof blocks === 'object') {
+    return Object.values(blocks as Record<string, unknown>).reduce<number>(
+      (total, value) => total + (Array.isArray(value) ? value.length : 0),
+      0,
+    )
+  }
+  return 0
+}
+
+// -- Secret scrubbing ----------------------------------------------------------
+
+const SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+  // Unterminated PEM blocks (no END marker) are redacted through end-of-input.
+  { pattern: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\bAKIA[0-9A-Z]{16}\b/g, replacement: '[REDACTED-SECRET]' },
+  { pattern: /\bBearer\s+[A-Za-z0-9_.-]{20,}\b/g, replacement: '[REDACTED-SECRET]' },
+  {
+    pattern:
+      /(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)["']?\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s"',;]{4,})/gi,
+    replacement: '[REDACTED-SECRET]',
+  },
+]
+
+/** Redact credentials, tokens, and private keys before text leaves the host. */
+export function scrubSecrets(text: string): string {
+  let out = text
+  for (const { pattern, replacement } of SECRET_PATTERNS) {
+    out = out.replace(pattern, replacement)
+  }
+  return out
+}
+
+// -- Benefit markers & gating --------------------------------------------------
+
+export function formatRecallMarker(
+  memories: number,
+  blocks = 0,
+  latencyMs?: number,
+): string {
+  let line = `[FORESIGHT] recall: ${memories} memories, ${blocks} blocks`
+  if (latencyMs !== undefined) line += ` · ${Math.round(latencyMs)}ms`
+  return line
+}
+
+export function formatCaptureMarker(items: number, kinds = ''): string {
+  return `[FORESIGHT] captured ${items} items${kinds ? ` (${kinds})` : ''}`
+}
+
+export function formatGatedMarker(threshold: number): string {
+  return `[FORESIGHT] recall gated (score <${threshold}) — directives only`
+}
+
+export function gatingEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return ['1', 'true', 'yes', 'on'].includes(
+    (env.FORESIGHT_GATED_RECALL ?? 'false').trim().toLowerCase(),
+  )
+}
+
+export function gatingThreshold(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw =
+    firstNonBlank(
+      env.FORESIGHT_GATED_RECALL_THRESHOLD,
+      env.FORESIGHT_RECALL_THRESHOLD,
+    ) ?? ''
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_GATING_THRESHOLD
+}
+
+export function shouldGate(
+  topScore: number | null,
+  options: { enabled: boolean; threshold: number },
+): boolean {
+  // An unknown score (MCP fallback) must never be treated as the lowest score:
+  // skip gating rather than suppress every fallback injection.
+  if (topScore === null || !Number.isFinite(topScore)) return false
+  return options.enabled && topScore < options.threshold
+}
+
+export function formatRecallBlock(
+  formatted: string,
+  directives: string[] = [],
+): string {
+  const lines = [RECALL_BLOCK_START, formatted]
+  if (directives.length) lines.push('', ...directives)
+  lines.push(RECALL_BLOCK_END)
+  return lines.join('\n')
+}
+
+/** Message text across agent dialects (string, dict, or content-part list). */
+export function messageText(message: unknown): string {
+  if (typeof message === 'string') return message
+  if (Array.isArray(message)) {
+    return message.map(messageText).filter(Boolean).join('\n')
+  }
+  if (!message || typeof message !== 'object') return ''
+  const record = message as Record<string, unknown>
+  if (typeof record.content === 'string') return record.content
+  if (Array.isArray(record.content)) {
+    return record.content
+      .map((part) => {
+        if (typeof part === 'string') return part
+        if (part && typeof part === 'object') {
+          for (const key of ['text', 'content', 'value']) {
+            const value = (part as Record<string, unknown>)[key]
+            if (typeof value === 'string') return value
+          }
+        }
+        return ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  }
+  for (const key of ['text', 'content']) {
+    if (typeof record[key] === 'string') return record[key] as string
+  }
+  return ''
 }
 
 export async function captureText(
@@ -603,22 +801,22 @@ export async function autoCaptureTurn(
   userMessage: string,
   assistantMessage: string,
   config?: ForesightClientConfig,
-): Promise<void> {
-  if (!userMessage || userMessage.trim().length < 4) return
+): Promise<boolean> {
+  if (!userMessage || userMessage.trim().length < 4) return false
 
   const messages: Array<{ role: string; content: string }> = [
-    { role: 'user', content: userMessage.slice(0, 4000) },
+    { role: 'user', content: scrubSecrets(userMessage).slice(0, 4000) },
   ]
   if (assistantMessage) {
     messages.push({
       role: 'assistant',
-      content: assistantMessage.slice(0, 2000),
+      content: scrubSecrets(assistantMessage).slice(0, 2000),
     })
   }
 
   const credentials = await loadCredentials(config)
-  // Fire-and-forget background capture via MCP distillation
-  void mcpCall(
+  // Background capture via MCP distillation; resolves true only on success.
+  const result = await mcpCall(
     'process_session_transcript',
     {
       session_id: sessionId ?? config?.sessionFallback ?? 'agent-session',
@@ -626,5 +824,6 @@ export async function autoCaptureTurn(
       ...laneArgs(credentials),
     },
     config,
-  ).catch(() => {})
+  )
+  return result !== null
 }

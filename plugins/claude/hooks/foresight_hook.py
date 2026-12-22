@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from contextlib import suppress
@@ -405,6 +406,9 @@ def _scrub_pem_blocks(text: str) -> str:
 
 def _scrub_secrets(text: str) -> str:
     """Scrub sensitive credentials from captured hook text (FOR-46)."""
+    if _sdk is not None:
+        with suppress(Exception):
+            return _sdk.scrub_secrets(text)
     out = _scrub_pem_blocks(text)
     for p in _SECRET_PATTERNS:
         out = p.sub("[REDACTED-SECRET]", out)
@@ -413,6 +417,9 @@ def _scrub_secrets(text: str) -> str:
 
 def _scrub_messages(messages):
     """Return message copies with every text part scrubbed before transport."""
+    if _sdk is not None:
+        with suppress(Exception):
+            return _sdk.scrub_messages(messages)
     if not isinstance(messages, list):
         return []
     cleaned = []
@@ -447,6 +454,102 @@ def _recall_scores(data):
 
 def _should_gate(top_score: float) -> bool:
     return GATED_RECALL_ENABLED and top_score < GATED_RECALL_THRESHOLD
+
+
+def _track_event(event, *, surface="claude-code", latency_ms=None, fields=None):
+    """Best-effort plugin benefit event (FOR-70). Never breaks the hook.
+
+    Runs in a bounded background thread (joined for at most 0.3s) so telemetry
+    can never push a hook past the host's timeout budget.
+    """
+    if _sdk is None:
+        return
+
+    def _send():
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
+            )
+            client.track_event(event, plugin="claude", surface=surface, latency_ms=latency_ms, fields=fields)
+
+    thread = threading.Thread(target=_send, daemon=True)
+    thread.start()
+    thread.join(timeout=0.3)
+
+
+def _recall_and_record(query: str) -> dict[str, Any] | None:
+    """Run one recall, record gating + benefit telemetry, return the parsed pieces.
+
+    Shared by the prompt and session-start handlers so both emit the same
+    ``/ui/api/telemetry/gating`` and ``/ui/api/telemetry/event`` signals.
+    Returns ``None`` when the inject call failed.
+    """
+    started = time.perf_counter()
+    status, body = _post(_rest_url("/ui/api/inject"), {"text": query}, timeout=12.0)
+    if status != http.HTTPStatus.OK:
+        return None
+    data = json.loads(body.decode("utf-8"))
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
+    formatted, top_score = _recall_scores(data)
+    static_and_safety = str(data.get("static_and_safety") or "").strip()
+    gated = _should_gate(top_score)
+    decision = "gated" if gated else "injected"
+    with suppress(Exception):
+        _post(
+            _rest_url("/ui/api/telemetry/gating"),
+            {
+                "surface": "claude_hook",
+                "decision": decision,
+                "top_score": top_score,
+                "threshold": GATED_RECALL_THRESHOLD,
+            },
+            timeout=2.0,
+        )
+    memory_count, block_count = _emit_marker_memory_counts(data)
+    if gated:
+        _track_event(
+            "recall.gated",
+            latency_ms=latency_ms,
+            fields={"top_score": top_score, "threshold": GATED_RECALL_THRESHOLD},
+        )
+    elif formatted:
+        _track_event(
+            "recall.injected",
+            latency_ms=latency_ms,
+            fields={
+                "memories_injected": memory_count,
+                "blocks_injected": block_count,
+                "top_score": top_score,
+                "gated": False,
+            },
+        )
+    else:
+        _track_event("recall.empty", latency_ms=latency_ms)
+    return {
+        "formatted": formatted,
+        "top_score": top_score,
+        "static_and_safety": static_and_safety,
+        "gated": gated,
+        "latency_ms": latency_ms,
+    }
+
+
+def _emit_marker_memory_counts(data: dict[str, Any]) -> tuple[int, int]:
+    """Return (memories_injected, blocks_injected) from an inject details payload."""
+    memories = data.get("memories")
+    memory_count = len(memories) if isinstance(memories, list) else 0
+    blocks = 0
+    if _sdk is not None:
+        with suppress(Exception):
+            blocks = _sdk.count_blocks(data)
+    if not blocks and isinstance(data.get("context_blocks"), dict):
+        blocks = sum(len(v) for v in data["context_blocks"].values() if isinstance(v, list))
+    return memory_count, blocks
 
 
 def _transcript_tail(hook_input, n_lines=TRANSCRIPT_TAIL_LINES):
@@ -612,43 +715,27 @@ def _handle_prompt(hook_input: dict[str, Any]) -> None:
                 )
 
     with suppress(Exception):
-        status, body = _post(_rest_url("/ui/api/inject"), {"text": prompt_text}, timeout=12.0)
-        if status == http.HTTPStatus.OK:
-            data = json.loads(body.decode("utf-8"))
-            formatted, top_score = _recall_scores(data)
-            static_and_safety = str(data.get("static_and_safety") or "").strip()
-            decision = "gated" if _should_gate(top_score) else "injected"
-
-            with suppress(Exception):
-                _post(
-                    _rest_url("/ui/api/telemetry/gating"),
-                    {
-                        "surface": "claude_hook",
-                        "decision": decision,
-                        "top_score": top_score,
-                        "threshold": GATED_RECALL_THRESHOLD,
-                    },
-                    timeout=2.0,
-                )
-
-            if decision == "gated":
-                parts = []
-                if static_and_safety:
-                    parts.append(static_and_safety)
-                parts.append(REMINDER_LINE)
-                gated_block = "\n\n".join(parts)
-                sys.stdout.write(
-                    "\n".join(
-                        (
-                            "[FORESIGHT CONTINUITY CONTEXT]",
-                            gated_block,
-                            "[/FORESIGHT CONTINUITY CONTEXT]",
-                        )
+        recall = _recall_and_record(prompt_text)
+        if recall is None:
+            return
+        if recall["gated"]:
+            parts = []
+            if recall["static_and_safety"]:
+                parts.append(recall["static_and_safety"])
+            parts.append(REMINDER_LINE)
+            gated_block = "\n\n".join(parts)
+            sys.stdout.write(
+                "\n".join(
+                    (
+                        "[FORESIGHT CONTINUITY CONTEXT]",
+                        gated_block,
+                        "[/FORESIGHT CONTINUITY CONTEXT]",
                     )
-                    + "\n"
                 )
-            elif formatted:
-                sys.stdout.write(_prompt_block(formatted) + "\n")
+                + "\n"
+            )
+        elif recall["formatted"]:
+            sys.stdout.write(_prompt_block(recall["formatted"]) + "\n")
 
 
 def _handle_precompact(hook_input: dict[str, Any]) -> None:
@@ -855,6 +942,61 @@ def _handle_status(doctor: bool = False) -> None:
         extras.append(f"memories={data['memory_count']}")
     suffix = f" ({', '.join(extras)})" if extras else ""
     sys.stdout.write(f"[FORESIGHT] status: {server_status}{suffix}\n")
+    _track_event("plugin.health", fields={"ok": server_status == "ok"})
+
+
+def _handle_sessionstart(hook_input: dict[str, Any]) -> None:
+    """Inject continuity context when a session starts.
+
+    The ``compact`` source is skipped: PostCompact already re-injects context
+    after compaction, so handling it here too would duplicate the block.
+    """
+    source = str(hook_input.get("source") or "").strip().lower()
+    if source == "compact":
+        return
+    with suppress(Exception):
+        recall = _recall_and_record("session start")
+        if recall is None:
+            return
+        if recall["gated"]:
+            parts = [p for p in (recall["static_and_safety"], REMINDER_LINE) if p]
+            body_text = "\n\n".join(parts)
+        elif recall["formatted"]:
+            body_text = "\n\n".join((recall["formatted"], "", *PROMPT_DIRECTIVES))
+        else:
+            return
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": "\n".join(
+                            ("[FORESIGHT CONTINUITY CONTEXT]", body_text, "[/FORESIGHT CONTINUITY CONTEXT]")
+                        ),
+                    }
+                }
+            )
+            + "\n"
+        )
+
+
+def _handle_flush() -> None:
+    """Drain the local ephemeral cache into Foresight; report counts only."""
+    delivered = 0
+    if _sdk is not None:
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
+            )
+            delivered = client.flush_cache(path=CACHE_PATH)
+    if delivered:
+        _track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
+        sys.stdout.write(f"[FORESIGHT] flushed {delivered} cached capture(s)\n")
 
 
 def _resolve_action(argv: list[str] | None) -> str:
@@ -889,8 +1031,12 @@ def _dispatch_hook(action: str, hook_input: dict[str, Any]) -> None:
     event_name = str(hook_input.get("hook_event_name") or action).lower()
     if action == "capture":
         _handle_capture(hook_input)
+    elif action == "flush":
+        _handle_flush()
     elif action in ("status", "doctor"):
         _handle_status(doctor=(action == "doctor"))
+    elif action == "sessionstart" or event_name == "sessionstart":
+        _handle_sessionstart(hook_input)
     elif "prompt" in event_name or (action == "prompt" and not hook_input.get("hook_event_name")):
         _handle_prompt(hook_input)
     elif "precompact" in event_name or action == "precompact":

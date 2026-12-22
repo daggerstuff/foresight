@@ -110,6 +110,7 @@ def _cmd_status(_args: argparse.Namespace) -> None:
         sys.stdout.write(f" connected ✓ ({latency}ms)\n")
         if health.get("count") is not None:
             sys.stdout.write(f"  Total Memories: {health['count']}\n")
+        client.track_event("plugin.health", fields={"ok": True})
     else:
         sys.stdout.write(f" FAILED ✗\n  Error: {health.get('error')}\n")
         return
@@ -125,6 +126,45 @@ def _cmd_status(_args: argparse.Namespace) -> None:
     except Exception as exc:
         sys.stdout.write(f"\n  (Could not fetch recent memories: {exc})\n")
     sys.stdout.write("\n")
+
+
+def _cmd_doctor(_args: argparse.Namespace) -> None:
+    """Detailed plugin health: config, endpoint probes, and telemetry summary."""
+    client = _get_client()
+    sys.stdout.write("\n🩺 Foresight Plugin Doctor (hermes)\n")
+    sys.stdout.write("─" * 45 + "\n")
+    sys.stdout.write(f"  Server URL:    {client.base_url}\n")
+    sys.stdout.write(f"  Identity Lane: {client.user_id or '(default)'}\n")
+    sys.stdout.write(f"  API Key:       {'set' if client.api_key else 'unset'}\n")
+
+    checks: list[tuple[str, bool, str]] = []
+    health = client.health()
+    checks.append(
+        ("server /memories", bool(health.get("ok")), str(health.get("error") or f"{health.get('latency_ms')}ms"))
+    )
+    try:
+        client.inject("doctor probe", max_memories=1)
+        checks.append(("POST /inject", True, "ok"))
+    except Exception as exc:
+        checks.append(("POST /inject", False, str(exc)))
+    try:
+        client.request("GET", "/health", timeout=3.5)
+        checks.append(("GET /health", True, "ok"))
+    except Exception as exc:
+        checks.append(("GET /health", False, str(exc)))
+    try:
+        res = client.request("GET", "/ui/api/telemetry", timeout=5.0)
+        telemetry = res.get("telemetry", {}) if isinstance(res, dict) else {}
+        counts = (telemetry.get("plugin_events") or {}).get("counts") or {}
+        checks.append(("GET /ui/api/telemetry", True, f"{len(counts)} plugin events"))
+    except Exception as exc:
+        checks.append(("GET /ui/api/telemetry", False, str(exc)))
+
+    sys.stdout.write("\n  Checks:\n")
+    for name, ok, detail in checks:
+        sys.stdout.write(f"    [{'pass' if ok else 'fail'}] {name}: {detail}\n")
+    failed = sum(1 for _, ok, _ in checks if not ok)
+    sys.stdout.write(f"\n  Summary: {len(checks) - failed}/{len(checks)} passed\n\n")
 
 
 def _cmd_search(args: argparse.Namespace) -> None:
@@ -281,11 +321,76 @@ def _cmd_test(_args: argparse.Namespace) -> None:
     sys.stdout.write("\n✓ All tests passed! Foresight is fully operational and hands-off.\n\n")
 
 
+def _cmd_flush(_args: argparse.Namespace) -> None:
+    """Flush the shared local hook cache (``~/.cache/foresight/hook-cache.jsonl``) to Foresight."""
+    client = _get_client()
+    cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    cache_path = Path(cache_home) / "foresight" / "hook-cache.jsonl"
+    if not cache_path.exists():
+        sys.stdout.write("\n  Local hook cache is empty — nothing to flush.\n\n")
+        return
+    lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    delivered = 0
+    undelivered: list[str] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        session = str(entry.get("session_id") or "foresight-session")
+        text = str(entry.get("text") or "").strip()
+        kind = str(entry.get("kind") or "")
+        if not text:
+            continue
+        try:
+            if kind in ("precompact", "stop", "session-end", "postcompact"):
+                client.request(
+                    "POST",
+                    "/session/transcript",
+                    body={
+                        "session_id": session,
+                        "messages": [{"role": "assistant", "content": text[:12000]}],
+                    },
+                    timeout=30.0,
+                )
+            else:
+                client.request(
+                    "POST",
+                    "/ui/api/capture",
+                    body={"text": text[:12000], "session_id": session},
+                    timeout=5.0,
+                )
+            delivered += 1
+        except Exception as exc:
+            sys.stderr.write(f"  Failed to flush entry: {exc}\n")
+            undelivered.append(line)
+    if delivered:
+        client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
+    # Re-read the file to preserve entries another hook appended while this
+    # flush was in flight, then keep undelivered originals plus those new lines.
+    original = set(lines)
+    try:
+        current = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        current = []
+    concurrent = [line for line in current if line not in original]
+    remaining = undelivered + concurrent
+    if remaining:
+        cache_path.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+    else:
+        cache_path.unlink(missing_ok=True)
+    sys.stdout.write(f"\n  Flushed {delivered}/{len(lines)} cached capture(s) to {client.base_url}.\n\n")
+
+
 def foresight_command(args: argparse.Namespace) -> None:
     """Main entry point for ``hermes foresight ...`` commands."""
     sub = getattr(args, "foresight_action", None)
     if sub == "status":
         _cmd_status(args)
+    elif sub == "doctor":
+        _cmd_doctor(args)
+    elif sub == "flush":
+        _cmd_flush(args)
     elif sub == "search":
         _cmd_search(args)
     elif sub == "remember":
@@ -306,6 +411,12 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
 
     # status
     subs.add_parser("status", help="Show Foresight server connection, stats, and identity")
+
+    # doctor
+    subs.add_parser("doctor", help="Run plugin health checks against the Foresight server")
+
+    # flush
+    subs.add_parser("flush", help="Flush the local ephemeral hook cache into Foresight")
 
     # search
     search_p = subs.add_parser("search", help="Search shared memories")

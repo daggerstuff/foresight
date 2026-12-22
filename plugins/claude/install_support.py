@@ -92,6 +92,7 @@ def merge_settings():
             entry = {"matcher": matcher, **entry}
         entries.append(entry)
 
+    add("SessionStart", "sessionstart", 15)
     add("UserPromptSubmit", "prompt", 15)
     add("PreCompact", "precompact", 20)
     add("PostCompact", "postcompact", 20)

@@ -55,6 +55,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/foresight_hook.py\" sessionstart",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }

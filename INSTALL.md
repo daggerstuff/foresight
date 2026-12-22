@@ -216,7 +216,7 @@ To enable Turn 1 auto-injection, copy the plugin:
 
 ```bash
 mkdir -p ~/.config/opencode/plugins
-cp plugins/foresight-autoinject.js ~/.config/opencode/plugins/
+cp plugins/opencode/autoinject.js ~/.config/opencode/plugins/foresight-autoinject.js
 ```
 
 ### 3. Google Antigravity & Gemini CLI

@@ -453,7 +453,7 @@ OPENCODE_CONFIG="$OPENCODE_DIR/opencode.json"
 [ -f "$OPENCODE_DIR/opencode.jsonc" ] && OPENCODE_CONFIG="$OPENCODE_DIR/opencode.jsonc"
 OPENCODE_PLUGIN_DIR="$OPENCODE_DIR/plugins"
 PLUGIN_TARGET="$OPENCODE_PLUGIN_DIR/foresight-autoinject.js"
-REPO_PLUGIN="$SCRIPT_DIR/plugins/foresight-autoinject.js"
+REPO_PLUGIN="$SCRIPT_DIR/plugins/opencode/autoinject.js"
 
 if [ -f "$REPO_PLUGIN" ]; then
   mkdir -p "$OPENCODE_PLUGIN_DIR"

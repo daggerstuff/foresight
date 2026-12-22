@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -123,6 +124,15 @@ class _StubHandler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         type(self).requests.append((self.path, body))
         type(self).headers.append(dict(self.headers))
+        status, payload = type(self).responses.get(self.path, (404, {"error": "nf"}))
+        raw = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
         status, payload = type(self).responses.get(self.path, (404, {"error": "nf"}))
         raw = json.dumps(payload).encode()
         self.send_response(status)
@@ -691,3 +701,206 @@ class TestTransportAndCredentialRobustness:
         parsed = sdk.parse_sse_result(body)
         assert parsed is not None
         assert parsed["result"]["content"][0]["text"] == "a" + separator + "b"
+
+
+class TestScrubbing:
+    def test_scrub_secrets_redacts_tokens_and_keys(self):
+        github = "gh" + "p_" + "a" * 36
+        assert github not in sdk.scrub_secrets(f"token {github}")
+        assert "[REDACTED-SECRET]" in sdk.scrub_secrets(f"token {github}")
+        ant = "sk-" + "ant-" + "b" * 24
+        assert ant not in sdk.scrub_secrets(f"key {ant}")
+
+    def test_scrub_secrets_redacts_pem_blocks(self):
+        header = "-----BEGIN " + "RSA PRIVATE KEY" + "-----"
+        footer = "-----END " + "RSA PRIVATE KEY" + "-----"
+        pem = f"{header}\n" + "A" * 64 + f"\n{footer}"
+        scrubbed = sdk.scrub_secrets(f"before {pem} after")
+        assert "A" * 64 not in scrubbed
+        assert "after" in scrubbed
+
+    def test_scrub_secrets_redacts_unterminated_pem_blocks(self):
+        header = "-----BEGIN " + "RSA PRIVATE KEY" + "-----"
+        # No END marker: the body must be redacted through end-of-input.
+        assert "A" * 64 not in sdk.scrub_secrets(f"{header}\n" + "A" * 64)
+        # Short body (below the old parser thresholds) is still redacted.
+        assert "ABCD" not in sdk.scrub_secrets(f"{header}\nABCD")
+
+    def test_scrub_secrets_redacts_short_password_and_token(self):
+        # Fragments keep literal secrets out of the file for secret scanners.
+        for key, value in (
+            ("password", "hunter" + "2"),
+            ("PASSWORD", "Summer" + "2024!"),
+            ("token", "abc" + "123def"),
+        ):
+            scrubbed = sdk.scrub_secrets(f"{key}={value}")
+            assert value not in scrubbed
+            assert "[REDACTED-SECRET]" in scrubbed
+
+    def test_scrub_secrets_redacts_quoted_aws_secret(self):
+        secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        for raw in (f"aws_secret_access_key={secret}", f'"aws_secret_access_key": "{secret}"'):
+            scrubbed = sdk.scrub_secrets(raw)
+            assert secret not in scrubbed
+            assert "[REDACTED-SECRET]" in scrubbed
+
+    def test_scrub_messages_handles_string_and_parts(self):
+        secret = "sk-" + "c" * 24
+        bearer = "Bear" + "er " + "d" * 24
+        messages = [
+            {"role": "user", "content": f"key {secret}"},
+            {"role": "assistant", "content": [{"type": "text", "text": bearer}]},
+            "plain",
+        ]
+        cleaned = sdk.scrub_messages(messages)
+        assert secret not in cleaned[0]["content"]
+        assert "d" * 24 not in cleaned[1]["content"][0]["text"]
+        assert cleaned[2] == "plain"
+
+
+class TestMarkersAndGating:
+    def test_format_recall_marker(self):
+        assert sdk.format_recall_marker(4, 2, 38.2) == "[FORESIGHT] recall: 4 memories, 2 blocks · 38ms"
+        assert sdk.format_recall_marker(0) == "[FORESIGHT] recall: 0 memories, 0 blocks"
+
+    def test_format_capture_marker(self):
+        assert sdk.format_capture_marker(2, "decision, preference") == (
+            "[FORESIGHT] captured 2 items (decision, preference)"
+        )
+        assert sdk.format_capture_marker(1) == "[FORESIGHT] captured 1 items"
+
+    def test_gating_threshold_prefers_env_over_saved(self, monkeypatch):
+        expected = 0.03
+        monkeypatch.setenv("FORESIGHT_GATED_RECALL_THRESHOLD", str(expected))
+        assert sdk.gating_threshold() == expected
+        assert sdk.gating_threshold() != sdk.DEFAULT_GATING_THRESHOLD
+
+    def test_gating_enabled_parses_truthy_values(self):
+        assert sdk.gating_enabled({"FORESIGHT_GATED_RECALL": "true"})
+        assert sdk.gating_enabled({"FORESIGHT_GATED_RECALL": "1"})
+        assert not sdk.gating_enabled({"FORESIGHT_GATED_RECALL": "false"})
+        assert not sdk.gating_enabled({})
+
+    def test_should_gate_respects_threshold(self):
+        assert sdk.should_gate(0.01, enabled=True, threshold=0.015)
+        assert not sdk.should_gate(0.02, enabled=True, threshold=0.015)
+        assert not sdk.should_gate(0.01, enabled=False, threshold=0.015)
+
+    def test_format_recall_block_wraps_directives(self):
+        block = sdk.format_recall_block("mem", ("## Directives",))
+        assert block.startswith(sdk.RECALL_BLOCK_START)
+        assert block.endswith(sdk.RECALL_BLOCK_END)
+        assert "## Directives" in block
+
+    def test_recall_scores_and_block_count(self):
+        expected_score = 0.4
+        expected_blocks = 3
+        formatted, score = sdk.recall_scores({"formatted": "x", "memories": [{"combined_score": expected_score}]})
+        assert formatted == "x"
+        assert score == expected_score
+        blocks = {"context_blocks": {"pre_prompt": [1, 2], "post_prompt": [3]}}
+        assert sdk.count_blocks(blocks) == expected_blocks
+
+    def test_recall_scores_tolerates_malformed_data(self):
+        assert sdk.recall_scores({"formatted": "x", "top_score": "bad"}) == ("x", 0.0)
+        assert sdk.recall_scores({"formatted": "x", "memories": [{"combined_score": "bad"}]}) == ("x", 0.0)
+        assert sdk.recall_scores({"formatted": "x", "memories": ["not-a-dict"]}) == ("x", 0.0)
+
+
+class TestPayloadHelpers:
+    def test_first_text_prefers_non_blank(self):
+        assert sdk.first_text({"prompt": "  ", "text": "hi"}, "prompt", "text") == "hi"
+
+    def test_prompt_text_handles_antigravity(self):
+        assert sdk.prompt_text({"lastUserInput": "hello"}) == "hello"
+
+    def test_session_id_falls_back_to_default(self):
+        assert sdk.session_id({}, default="d") == "d"
+        assert sdk.session_id({"conversationId": "c1"}) == "c1"
+
+    def test_message_text_handles_strings_parts_and_dicts(self):
+        assert sdk.message_text("plain") == "plain"
+        assert sdk.message_text({"content": "c"}) == "c"
+        assert sdk.message_text({"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}) == "a\nb"
+
+
+class TestCacheAndFlush:
+    def test_cache_append_and_recent_round_trip(self, tmp_path):
+        path = tmp_path / "hook-cache.jsonl"
+        now = time.time()
+        sdk.cache_append({"ts": now, "kind": "prompt", "session_id": "s", "text": "a"}, path=str(path))
+        sdk.cache_append({"ts": now, "kind": "stop", "session_id": "s", "text": "b"}, path=str(path))
+        recent = sdk.cache_recent(10, path=str(path))
+        assert [entry["text"] for entry in recent] == ["a", "b"]
+
+    def test_cache_append_prunes_expired_entries(self, tmp_path):
+        path = tmp_path / "hook-cache.jsonl"
+        sdk.cache_append({"ts": 0, "kind": "prompt", "session_id": "s", "text": "old"}, path=str(path))
+        sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s", "text": "new"}, path=str(path))
+        recent = sdk.cache_recent(10, path=str(path))
+        assert [entry["text"] for entry in recent] == ["new"]
+
+    def test_flush_cache_delivers_entries_and_clears_file(self, stub_server, tmp_path):
+        base, handler = stub_server
+        handler.responses["/ui/api/capture"] = (http.HTTPStatus.OK, {})
+        handler.responses["/session/transcript"] = (http.HTTPStatus.OK, {})
+        path = tmp_path / "hook-cache.jsonl"
+        sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s1", "text": "note"}, path=str(path))
+        sdk.cache_append({"ts": time.time(), "kind": "stop", "session_id": "s1", "text": "end"}, path=str(path))
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        expected_delivered = 2
+        assert client.flush_cache(path=str(path)) == expected_delivered
+        paths = [p for p, _ in handler.requests]
+        assert "/ui/api/capture" in paths
+        assert "/session/transcript" in paths
+        assert not path.exists()
+
+    def test_flush_cache_leaves_file_when_server_down(self, tmp_path):
+        path = tmp_path / "hook-cache.jsonl"
+        sdk.cache_append({"ts": time.time(), "kind": "prompt", "session_id": "s", "text": "x"}, path=str(path))
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=f"http://127.0.0.1:{_closed_port()}"))
+        assert client.flush_cache(path=str(path)) == 0
+        assert path.exists()
+
+
+class TestRecallAndHealth:
+    def test_recall_returns_structured_result(self, stub_server):
+        base, handler = stub_server
+        handler.responses["/ui/api/inject"] = (
+            http.HTTPStatus.OK,
+            {
+                "formatted": "## Relevant memories\n- a",
+                "top_score": 0.62,
+                "memories": [{"memory_id": "m1"}],
+                "context_blocks": {"pre_prompt": [{"label": "user_preferences"}]},
+            },
+        )
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        result = client.recall("hello")
+        assert result is not None
+        assert result["formatted"].startswith("## Relevant")
+        expected_score = 0.62
+        assert result["top_score"] == expected_score
+        assert result["blocks"] == 1
+        assert len(result["memories"]) == 1
+        assert result["latency_ms"] >= 0
+
+    def test_recall_returns_none_on_empty(self, stub_server):
+        base, handler = stub_server
+        handler.responses["/ui/api/inject"] = (http.HTTPStatus.OK, {"formatted": ""})
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        assert client.recall("hello") is None
+
+    def test_health_returns_ok_payload(self, stub_server):
+        base, handler = stub_server
+        expected_count = 5
+        handler.responses["/health"] = (http.HTTPStatus.OK, {"status": "ok", "memory_count": expected_count})
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=base))
+        health = client.health()
+        assert health["ok"] is True
+        assert health["memory_count"] == expected_count
+
+    def test_health_reports_unreachable(self):
+        client = sdk.ForesightClient(credentials=sdk.Credentials(base_url=f"http://127.0.0.1:{_closed_port()}"))
+        health = client.health()
+        assert health["ok"] is False
