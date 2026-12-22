@@ -340,6 +340,11 @@ def _cmd_test(_args: argparse.Namespace) -> None:
 _CACHE_TTL_SECONDS = 72 * 3600
 
 
+def _cache_lane(client: Any) -> str:
+    """Lane matching the hook cache writers (identity prefix before "@")."""
+    return str(getattr(client, "lane", "") or getattr(client, "user_id", "") or "")
+
+
 def _cache_scope_for(client: Any) -> str:
     """Scope tag matching the hook/SDK format: rest_url|lane."""
     base = str(getattr(client, "base_url", "") or "").rstrip("/")
@@ -349,8 +354,7 @@ def _cache_scope_for(client: Any) -> str:
     except Exception:
         if base.endswith("/mcp"):
             base = base[: -len("/mcp")].rstrip("/")
-    lane = str(getattr(client, "lane", "") or getattr(client, "user_id", "") or "")
-    return f"{base}|{lane}"
+    return f"{base}|{_cache_lane(client)}"
 
 
 def _partition_cache_lines(raw_lines: list[str], now: float, scope: str) -> tuple[list[str], list[str]]:
@@ -418,6 +422,9 @@ def _send_cache_entry(client: Any, line: str) -> bool:
 def _cmd_flush(_args: argparse.Namespace) -> None:
     """Flush the shared local hook cache (``~/.cache/foresight/hook-cache.jsonl``) to Foresight."""
     client = _get_client()
+    # Deliver with the same lane the cache scope uses (identity prefix before
+    # "@"), so flushed captures land in the identity that wrote them.
+    client.user_id = _cache_lane(client)
     cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     cache_path = Path(cache_home) / "foresight" / "hook-cache.jsonl"
     if not cache_path.exists():
