@@ -91,7 +91,21 @@ def _get_client() -> _Client:
     )
     user_id = re.sub(r"[^A-Za-z0-9_-]", "_", raw_uid).strip("_") or "default"
 
-    return _Client(base_url, api_key, user_id)
+    # Mirror the hook writers' lane derivation: explicit user id, else the
+    # identity prefix before "@".
+    raw_user = (
+        get_secret("FORESIGHT_USER_ID", "") or os.environ.get("FORESIGHT_USER_ID", "") or str(cfg.get("user_id") or "")
+    )
+    raw_identity = (
+        get_secret("FORESIGHT_IDENTITY", "")
+        or os.environ.get("FORESIGHT_IDENTITY", "")
+        or str(cfg.get("identity") or "")
+    )
+    lane = raw_user or (raw_identity.split("@", 1)[0] if raw_identity else "") or user_id
+
+    client = _Client(base_url, api_key, user_id)
+    client.lane = lane
+    return client
 
 
 def _cmd_status(_args: argparse.Namespace) -> None:
@@ -327,9 +341,15 @@ _CACHE_TTL_SECONDS = 72 * 3600
 
 
 def _cache_scope_for(client: Any) -> str:
-    """Scope tag matching the hook/SDK format: endpoint|lane."""
+    """Scope tag matching the hook/SDK format: rest_url|lane."""
     base = str(getattr(client, "base_url", "") or "").rstrip("/")
-    lane = str(getattr(client, "user_id", "") or "")
+    try:
+        sdk = importlib.import_module("foresight_plugin_sdk")
+        base = sdk.rest_base(base).rstrip("/")
+    except Exception:
+        if base.endswith("/mcp"):
+            base = base[: -len("/mcp")].rstrip("/")
+    lane = str(getattr(client, "lane", "") or getattr(client, "user_id", "") or "")
     return f"{base}|{lane}"
 
 
