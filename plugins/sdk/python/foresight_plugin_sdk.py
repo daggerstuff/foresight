@@ -30,22 +30,30 @@ caller learns whether a call landed.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
+import re
 import sys
+import time
 import urllib.parse
 from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8764"
 DEFAULT_TIMEOUT = 12.0
 MCP_PROTOCOL_VERSION = "2026-07-28"
+RECALL_BLOCK_START = "[FORESIGHT CONTINUITY CONTEXT]"
+RECALL_BLOCK_END = "[/FORESIGHT CONTINUITY CONTEXT]"
+DEFAULT_GATING_THRESHOLD = 0.015
+DEFAULT_CACHE_TTL_HOURS = 72.0
+DEFAULT_CACHE_MAX_BYTES = 2 * 1024 * 1024
 
 
 class ForesightError(RuntimeError):
@@ -315,6 +323,40 @@ def post_json(
     return status, raw
 
 
+def get_json(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> tuple[int, bytes]:
+    """GET ``url``; return ``(status, raw_body)`` with the same error contract as ``post_json``."""
+    parts = _split_base_url(url)
+    _require_secure_transport(parts, headers)
+    target = parts.path or "/"
+    if parts.query:
+        target = f"{target}?{parts.query}"
+    connection_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    try:
+        connection = connection_type(parts.hostname or "", parts.port, timeout=timeout)
+    except Exception as exc:
+        raise ForesightError(f"cannot connect to {parts.hostname or url}: {exc}") from exc
+    try:
+        connection.request("GET", target, headers=headers or {})
+        response = connection.getresponse()
+        status, reason = response.status, response.reason
+        raw = response.read()
+    except ForesightError:
+        raise
+    except Exception as exc:
+        raise ForesightError(f"request to {url} failed: {exc}") from exc
+    finally:
+        connection.close()
+    if http.HTTPStatus.MULTIPLE_CHOICES <= status < http.HTTPStatus.BAD_REQUEST:
+        raise ForesightError(f"refusing redirect {status} from {url}: the endpoint moved")
+    if status >= http.HTTPStatus.BAD_REQUEST:
+        raise ForesightHTTPError(status, reason or "")
+    return status, raw
+
+
 def parse_json(raw: str | bytes) -> Any:
     """Parse JSON, returning ``None`` on any failure (hook-friendly)."""
     if isinstance(raw, bytes):
@@ -428,6 +470,452 @@ def mcp_result_text(result: Any) -> str | None:
     return json.dumps(result)
 
 
+# -- Secret scrubbing ----------------------------------------------------------
+
+_SECRET_PATTERNS = [
+    re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(
+        r"(?i)\baws_secret_access_key[\"']?\s*[:=]\s*"
+        r"(?:[\"'][A-Za-z0-9/+=]{40}[\"']|[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=]))"
+    ),
+    re.compile(r"\bxox[baprs]-[0-9a-zA-Z-]{10,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+\b"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
+    re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis|amqp|mssql):\/\/[^\s:@]+:[^\s:@]+@[^\s\/]+"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token)[\"']?\s*[:=]\s*"
+        r"(?:\"(?:\\[\s\S]|[^\"\\]){4,}\"|'(?:\\[\s\S]|[^'\\]){4,}'|[A-Za-z0-9_\-./+=]{8,})"
+    ),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd|token|secret)[\"']?\s*[:=]\s*"
+        r"(?:\"(?:\\[\s\S]|[^\"\\]){4,}\"|'(?:\\[\s\S]|[^'\\]){4,}'|[^\s\"',;]{4,})"
+    ),
+]
+_PEM_BEGIN_RE = re.compile(r"-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
+_PEM_END_RE = re.compile(r"-----END ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
+
+
+def _matching_pem_end(text: str, start: int, pem_type: str) -> re.Match[str] | None:
+    for end in _PEM_END_RE.finditer(text, start):
+        if end.group(1) == pem_type:
+            return end
+    return None
+
+
+def _scrub_pem_blocks(text: str) -> str:
+    """Redact every PEM private-key block with a linear scan (no length bound)."""
+    if "PRIVATE KEY" not in text:
+        return text
+    pieces: list[str] = []
+    pos = 0
+    while True:
+        begin = _PEM_BEGIN_RE.search(text, pos)
+        if begin is None:
+            pieces.append(text[pos:])
+            return "".join(pieces)
+        end = _matching_pem_end(text, begin.end(), begin.group(1))
+        pieces.append(text[pos : begin.start()])
+        pieces.append("[REDACTED-SECRET]")
+        if end is not None:
+            pos = end.end()
+            continue
+        # No matching END marker: redact from the BEGIN marker to the end of the
+        # text so truncated key material (even an empty/short body) never leaks.
+        return "".join(pieces)
+
+
+def scrub_secrets(text: str) -> str:
+    """Scrub credentials, tokens, and private keys from text before it leaves the host."""
+    out = _scrub_pem_blocks(text)
+    for pattern in _SECRET_PATTERNS:
+        out = pattern.sub("[REDACTED-SECRET]", out)
+    return out
+
+
+def scrub_messages(messages: Any) -> list[Any]:
+    """Return message copies with every text part scrubbed before transport."""
+    if not isinstance(messages, list):
+        return []
+    cleaned: list[Any] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            cleaned.append(message)
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            cleaned.append({**message, "content": scrub_secrets(content)})
+        elif isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict):
+                    scrubbed = {
+                        key: scrub_secrets(value) if isinstance(value, str) else value for key, value in part.items()
+                    }
+                    parts.append(scrubbed)
+                else:
+                    parts.append(part)
+            cleaned.append({**message, "content": parts})
+        else:
+            cleaned.append(message)
+    return cleaned
+
+
+# -- Payload helpers -----------------------------------------------------------
+
+
+def first_text(payload: Mapping[str, Any], *names: str) -> str:
+    """First non-blank string value among ``names`` in ``payload``."""
+    for name in names:
+        value = payload.get(name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def prompt_text(payload: Mapping[str, Any]) -> str:
+    """User prompt across agent dialects (Claude/Codex ``prompt``, Gemini ``prompt``, Antigravity ``lastUserInput``)."""
+    return first_text(payload, "prompt", "lastUserInput", "last_user_input", "user_input", "message", "text")
+
+
+def session_id(payload: Mapping[str, Any], default: str = "foresight-session") -> str:
+    """Session identifier across agent dialects."""
+    return first_text(payload, "session_id", "sessionId", "conversationId", "conversation_id") or default
+
+
+def transcript_path(payload: Mapping[str, Any]) -> str:
+    """Transcript path across agent dialects."""
+    return first_text(payload, "transcript_path", "transcriptPath")
+
+
+def message_text(message: Any) -> str:
+    """Extract plain text from one message (string, dict, or list of content parts)."""
+    if isinstance(message, str):
+        return message
+    if isinstance(message, list):
+        return "\n".join(part for part in (message_text(item) for item in message) if part)
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict):
+                for key in ("text", "content", "value"):
+                    if isinstance(part.get(key), str):
+                        parts.append(part[key])
+                        break
+        return "\n".join(parts)
+    return next(
+        (value for key in ("text", "content") if isinstance((value := message.get(key)), str)),
+        "",
+    )
+
+
+def transcript_tail(
+    payload: Mapping[str, Any],
+    n_lines: int = 60,
+    *,
+    scrub: bool = True,
+) -> list[str]:
+    """Last user/model text entries from a host transcript JSONL (format-tolerant)."""
+    path = transcript_path(payload)
+    if not path or not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return []
+    out: list[str] = []
+    for line in lines[-n_lines:]:
+        try:
+            obj = json.loads(line)
+        except (ValueError, TypeError):
+            obj = None
+        if not isinstance(obj, dict):
+            continue
+        text = ""
+        for key in ("text", "content", "prompt", "parts", "message"):
+            value = obj.get(key)
+            if isinstance(value, str) and value.strip():
+                text = value.strip()
+                break
+            if value is not None:
+                candidate = message_text(value) if isinstance(value, (dict, list)) else ""
+                if candidate.strip():
+                    text = candidate.strip()
+                    break
+        if text and "FORESIGHT CONTINUITY" not in text:
+            out.append(scrub_secrets(text) if scrub else text)
+    return out
+
+
+# -- Local ephemeral cache -----------------------------------------------------
+
+
+def cache_dir(env: Mapping[str, str] | None = None) -> str:
+    """Default local hook cache directory (XDG-aware)."""
+    environ = os.environ if env is None else env
+    return os.path.join(environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "foresight")
+
+
+def cache_scope(credentials: Credentials | None = None) -> str:
+    """Scope tag (endpoint + lane) identifying which server/identity owns a capture."""
+    creds = credentials or resolve_credentials()
+    try:
+        base = creds.rest_url.rstrip("/")
+    except ForesightError:
+        base = creds.base_url.rstrip("/")
+    lane = creds.user_id or creds.lane
+    return f"{base}|{lane}"
+
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows: advisory flock is unavailable
+    _fcntl = None
+
+
+class _CacheLock:
+    """Exclusive advisory lock held for the duration of a cache read/modify/write."""
+
+    def __init__(self, cache_path: str) -> None:
+        self._lock_path = f"{cache_path}.lock"
+        self._handle: Any = None
+
+    def __enter__(self) -> _CacheLock:
+        parent = os.path.dirname(self._lock_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._handle = open(self._lock_path, "a+", encoding="utf-8")
+        if _fcntl is not None:
+            with suppress(Exception):
+                _fcntl.flock(self._handle.fileno(), _fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._handle is None:
+            return
+        if _fcntl is not None:
+            with suppress(Exception):
+                _fcntl.flock(self._handle.fileno(), _fcntl.LOCK_UN)
+        with suppress(Exception):
+            self._handle.close()
+
+
+def cache_append(
+    entry: dict[str, Any],
+    *,
+    path: str | None = None,
+    ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    max_bytes: int = DEFAULT_CACHE_MAX_BYTES,
+    scope: str | None = None,
+) -> None:
+    """Append an entry to the local ephemeral cache (JSONL), pruning TTL/size."""
+    if "_scope" not in entry:
+        entry = {**entry, "_scope": scope if scope is not None else cache_scope()}
+    cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+    with _CacheLock(cache_path):
+        _cache_append_locked(entry, cache_path, ttl_hours=ttl_hours, max_bytes=max_bytes)
+
+
+def _cache_append_locked(
+    entry: dict[str, Any],
+    cache_path: str,
+    *,
+    ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    max_bytes: int = DEFAULT_CACHE_MAX_BYTES,
+) -> None:
+    parent = os.path.dirname(cache_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    now = time.time()
+    entries: list[dict[str, Any]] = []
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, encoding="utf-8") as handle:
+                for raw_line in handle:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    cached = parse_json(line)
+                    if isinstance(cached, dict) and now - float(cached.get("ts") or 0) < ttl_hours * 3600:
+                        entries.append(cached)
+        except Exception:
+            entries = []
+    entries.append(entry)
+    with open(cache_path, "w", encoding="utf-8") as handle:
+        for cached in entries:
+            handle.write(json.dumps(cached, ensure_ascii=False) + "\n")
+    with suppress(OSError):
+        # Captured prompts/transcripts are sensitive: keep the cache owner-only.
+        os.chmod(cache_path, 0o600)
+    try:
+        if os.path.getsize(cache_path) > max_bytes:
+            with open(cache_path, encoding="utf-8") as handle:
+                lines = handle.readlines()
+            keep_from = len(lines)
+            size = 0
+            for line in reversed(lines):
+                size += len(line)
+                if size > max_bytes:
+                    break
+                keep_from -= 1
+            with open(cache_path, "w", encoding="utf-8") as handle:
+                handle.writelines(lines[keep_from:])
+            with suppress(OSError):
+                os.chmod(cache_path, 0o600)
+    except OSError:
+        pass
+
+
+def cache_recent(
+    n: int = 8,
+    *,
+    path: str | None = None,
+    ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+) -> list[dict[str, Any]]:
+    """Return the last ``n`` unexpired cache entries (newest last)."""
+    cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+    if not os.path.exists(cache_path):
+        return []
+    try:
+        with open(cache_path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return []
+    now = time.time()
+    out: list[dict[str, Any]] = []
+    for line in lines[-n:]:
+        cached = parse_json(line)
+        if isinstance(cached, dict) and now - float(cached.get("ts") or 0) < ttl_hours * 3600:
+            out.append(cached)
+    return out
+
+
+def cache_pop(
+    *,
+    path: str | None = None,
+    ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+) -> list[dict[str, Any]]:
+    """Read the full cache (all unexpired entries) and clear the file."""
+    cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+    with _CacheLock(cache_path):
+        entries = cache_recent(sys.maxsize, path=cache_path, ttl_hours=ttl_hours)
+        with suppress(OSError):
+            if os.path.exists(cache_path):
+                os.remove(cache_path)
+        return entries
+
+
+# -- Benefit markers & gating --------------------------------------------------
+
+
+def format_recall_marker(memories: int, blocks: int = 0, latency_ms: float | None = None) -> str:
+    """One-line benefit marker: ``[FORESIGHT] recall: <n> memories, <m> blocks · <ms>ms``."""
+    parts = [f"{memories} memories", f"{blocks} blocks"]
+    line = f"[FORESIGHT] recall: {', '.join(parts)}"
+    if latency_ms is not None:
+        line += f" · {latency_ms:.0f}ms"
+    return line
+
+
+def format_capture_marker(items: int, kinds: str = "") -> str:
+    """One-line capture confirmation: counts and kinds only, never content."""
+    suffix = f" ({kinds})" if kinds else ""
+    return f"[FORESIGHT] captured {items} items{suffix}"
+
+
+def format_gated_marker(threshold: float) -> str:
+    """One-line gated-recall notice (FOR-1)."""
+    return f"[FORESIGHT] recall gated (score <{threshold:g}) — directives only"
+
+
+def gating_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Whether gated recall is enabled via ``FORESIGHT_GATED_RECALL``."""
+    environ = os.environ if env is None else env
+    return (environ.get("FORESIGHT_GATED_RECALL") or "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def saved_gating_threshold() -> float | None:
+    """Read ``gating_threshold`` from the persisted RRF config, if usable."""
+    path = os.path.join(os.path.expanduser("~"), ".foresight", "rrf_config.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = float(json.load(handle).get("gating_threshold"))
+    except Exception:
+        return None
+    return value if value > 0 else None
+
+
+def gating_threshold(env: Mapping[str, str] | None = None) -> float:
+    """Threshold source order: explicit env override, persisted RRF config, default."""
+    environ = os.environ if env is None else env
+    raw = environ.get("FORESIGHT_GATED_RECALL_THRESHOLD") or environ.get("FORESIGHT_RECALL_THRESHOLD")
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return saved_gating_threshold() or DEFAULT_GATING_THRESHOLD
+
+
+def should_gate(top_score: float, *, enabled: bool, threshold: float) -> bool:
+    """True when gated recall suppresses a low-confidence injection."""
+    return enabled and top_score < threshold
+
+
+def recall_scores(data: Mapping[str, Any]) -> tuple[str, float]:
+    """Return ``(formatted, top_score)`` from an inject response (fail-safe on malformed data)."""
+    formatted = data.get("formatted", "")
+    try:
+        top_score = float(data.get("top_score") or 0.0)
+    except (TypeError, ValueError):
+        top_score = 0.0
+    if not top_score and data.get("memories"):
+        first = data["memories"][0]
+        if isinstance(first, dict):
+            try:
+                top_score = float(first.get("combined_score") or 0.0)
+            except (TypeError, ValueError):
+                top_score = 0.0
+    return formatted if isinstance(formatted, str) else "", top_score
+
+
+def count_blocks(data: Mapping[str, Any]) -> int:
+    """Count context-block entries present in an inject details response."""
+    blocks = data.get("context_blocks")
+    if isinstance(blocks, dict):
+        return sum(len(v) for v in blocks.values() if isinstance(v, list))
+    if isinstance(blocks, list):
+        return len(blocks)
+    return 0
+
+
+def format_recall_block(formatted: str, directives: tuple[str, ...] = ()) -> str:
+    """Wrap a recall payload in the standard continuity-context block."""
+    lines = [RECALL_BLOCK_START, formatted]
+    if directives:
+        lines.append("")
+        lines.extend(directives)
+    lines.append(RECALL_BLOCK_END)
+    return "\n".join(lines)
+
+
+def dedupe_key(query: str) -> str:
+    """Hash used to dedupe per-turn injections on prompt content."""
+    return hashlib.sha256(query.encode("utf-8", "replace")).hexdigest()
+
+
 # -- Client --------------------------------------------------------------------
 
 
@@ -462,6 +950,25 @@ class ForesightClient:
         )
         return status, parse_json(raw)
 
+    def get(self, path: str, timeout: float | None = None) -> tuple[int, Any]:
+        """GET ``path`` (e.g. ``/health``); return ``(status, parsed_json)``."""
+        status, raw = get_json(
+            rest_path(self.credentials.base_url, path),
+            headers=auth_headers(self.credentials),
+            timeout=timeout or self.timeout,
+        )
+        return status, parse_json(raw)
+
+    def health(self, timeout: float = 5.0) -> dict[str, Any]:
+        """Server liveness snapshot; never raises (``{"ok": False, ...}`` when unreachable)."""
+        try:
+            status, data = self.get("/health", timeout=timeout)
+        except ForesightError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not isinstance(data, dict):
+            return {"ok": status == http.HTTPStatus.OK, "status": "reachable", "http_status": status}
+        return {"ok": True, **data}
+
     def inject_context(self, text: str, timeout: float | None = None) -> str | None:
         """Single-roundtrip context injection; returns the formatted block.
 
@@ -484,6 +991,57 @@ class ForesightClient:
             formatted = data.get("formatted")
             return formatted.strip() if isinstance(formatted, str) and formatted.strip() else None
         return None
+
+    def recall(
+        self,
+        text: str,
+        *,
+        max_memories: int = 6,
+        timeout: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Structured recall: ``{formatted, top_score, memories, blocks, static_and_safety, gated, latency_ms}``.
+
+        Returns ``None`` when the server is unreachable or returns no formatted
+        content. Never raises. Use this when a caller needs counts/scores for
+        benefit markers or gated-recall decisions; ``inject_context`` stays the
+        minimal text-only helper.
+        """
+        started = time.perf_counter()
+        payload: dict[str, Any] = {"text": text, "max_memories": max_memories}
+        try:
+            _, data = self.post("/ui/api/inject", payload, timeout=timeout)
+        except ForesightError:
+            arguments: dict[str, Any] = {"conversation_text": text, "max_memories": max_memories}
+            lane = self.credentials.user_id or self.credentials.lane
+            if lane:
+                arguments["user_id"] = lane
+            fallback = self.call_tool("inject_context", arguments, timeout=timeout)
+            if not fallback or not fallback.strip():
+                return None
+            return {
+                "formatted": fallback.strip(),
+                "top_score": 0.0,
+                "memories": [],
+                "blocks": 0,
+                "static_and_safety": "",
+                "gated": False,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+        if not isinstance(data, dict):
+            return None
+        formatted, top_score = recall_scores(data)
+        if not formatted.strip():
+            return None
+        memories = data.get("memories")
+        return {
+            "formatted": formatted.strip(),
+            "top_score": top_score,
+            "memories": memories if isinstance(memories, list) else [],
+            "blocks": count_blocks(data),
+            "static_and_safety": str(data.get("static_and_safety") or "").strip(),
+            "gated": False,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
 
     def _post_ok(self, path: str, payload: Any, timeout: float) -> bool:
         """POST and report delivery; ``False`` on any failure, never raises."""
@@ -516,7 +1074,7 @@ class ForesightClient:
         surface: str = "unknown",
         latency_ms: float | None = None,
         fields: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         """Record a plugin benefit/health event via ``/ui/api/telemetry/event`` (FOR-70).
 
         Fail-safe like the rest of the SDK: an unreachable or erroring server is
@@ -531,7 +1089,121 @@ class ForesightClient:
             payload["latency_ms"] = latency_ms
         if fields:
             payload["fields"] = fields
-        self._post_ok("/ui/api/telemetry/event", payload, 2.0)
+        return self._post_ok("/ui/api/telemetry/event", payload, 2.0)
+
+    def flush_cache(self, *, path: str | None = None) -> int:
+        """Drain the local ephemeral hook cache into Foresight; return items delivered.
+
+        Cache mode keeps captures local by default (``FORESIGHT_HOOK_MODE=cache``).
+        Calling this flushes the JSONL cache to ``/ui/api/capture`` and
+        ``/session/transcript`` so sessions started offline still land in the
+        brain once the server returns. Fail-safe: undelivered entries stay in
+        the cache and the return value counts only what the server accepted.
+        Entries are claimed atomically under the cache lock before delivery so
+        two concurrent flushes never upload the same capture twice.
+        """
+        cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
+        scope = cache_scope(self.credentials)
+        self._recover_journal(cache_path, scope)
+        if not os.path.exists(cache_path):
+            return 0
+        claimed = self._claim_scope_entries(cache_path)
+        if not claimed:
+            return 0
+        delivered = 0
+        undelivered: list[dict[str, Any]] = []
+        for entry in claimed:
+            if self._deliver_cached_entry(entry):
+                delivered += 1
+            else:
+                undelivered.append(entry)
+        if undelivered:
+            self._restore_entries(cache_path, undelivered, scope)
+        else:
+            with suppress(OSError):
+                os.remove(self._journal_path(cache_path, scope))
+        return delivered
+
+    @staticmethod
+    def _journal_path(cache_path: str, scope: str) -> str:
+        # One journal per endpoint|lane scope, so a concurrent flusher for a
+        # different scope never removes another scope's recovery journal.
+        digest = hashlib.sha256(scope.encode("utf-8", "replace")).hexdigest()[:16]
+        return f"{cache_path}.inflight.{digest}"
+
+    @classmethod
+    def _recover_journal(cls, cache_path: str, scope: str) -> None:
+        """Merge any leftover in-flight journal for this scope back into the cache."""
+        journal = cls._journal_path(cache_path, scope)
+        if not os.path.exists(journal):
+            return
+        with _CacheLock(cache_path):
+            pending = cache_recent(sys.maxsize, path=journal)
+            if pending:
+                current = cache_recent(sys.maxsize, path=cache_path)
+                cls._write_entries(cache_path, pending + current)
+            with suppress(OSError):
+                os.remove(journal)
+
+    def _claim_scope_entries(self, cache_path: str) -> list[dict[str, Any]]:
+        """Remove and return entries matching this client's scope, atomically.
+
+        Claimed entries are written to a durable in-flight journal before they
+        are removed from the cache, so an interrupted flush can be recovered.
+        """
+        my_scope = cache_scope(self.credentials)
+        with _CacheLock(cache_path):
+            all_entries = cache_recent(sys.maxsize, path=cache_path)
+            claimed = [e for e in all_entries if e.get("_scope") == my_scope]
+            if not claimed:
+                return []
+            self._write_entries(self._journal_path(cache_path, my_scope), claimed)
+            self._write_entries(cache_path, [e for e in all_entries if e.get("_scope") != my_scope])
+            return claimed
+
+    def _restore_entries(self, cache_path: str, entries: list[dict[str, Any]], scope: str) -> None:
+        """Restore undelivered entries to the front of the cache and clear the journal."""
+        with _CacheLock(cache_path):
+            current = cache_recent(sys.maxsize, path=cache_path)
+            existing = {json.dumps(e, sort_keys=True, ensure_ascii=False) for e in current}
+            restored = []
+            for entry in entries:
+                key = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+                if key not in existing:
+                    restored.append(entry)
+                    existing.add(key)
+            self._write_entries(cache_path, restored + current)
+            with suppress(OSError):
+                os.remove(self._journal_path(cache_path, scope))
+
+    @staticmethod
+    def _write_entries(cache_path: str, entries: list[dict[str, Any]]) -> None:
+        if not entries:
+            with suppress(OSError):
+                os.remove(cache_path)
+            return
+        parent = os.path.dirname(cache_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as handle:
+            for entry in entries:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with suppress(OSError):
+            os.chmod(cache_path, 0o600)
+
+    def _deliver_cached_entry(self, entry: dict[str, Any]) -> bool:
+        """Deliver one cached capture; True when the server accepted it."""
+        session = str(entry.get("session_id") or "foresight-session")
+        text = str(entry.get("text") or "").strip()
+        kind = str(entry.get("kind") or "")
+        if not text:
+            return False
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            return self.capture_transcript(
+                session,
+                [{"role": "assistant", "content": text[:12000]}],
+            )
+        return self.capture_text(text[:12000], session)
 
     def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> str | None:
         """MCP ``tools/call`` against ``<base>/mcp``; returns joined text or None."""

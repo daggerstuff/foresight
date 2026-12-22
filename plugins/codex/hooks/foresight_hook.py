@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from contextlib import suppress
@@ -280,6 +281,10 @@ _ACTION_EVENTS = {
 
 
 def _cache_append(entry):
+    # Tag the entry with the endpoint + lane that owns it, so a flush under a
+    # different identity/endpoint does not upload someone else's captures.
+    if "_scope" not in entry:
+        entry = {**entry, "_scope": f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"}
     os.makedirs(CACHE_DIR, exist_ok=True)
     now = time.time()
     entries = []
@@ -337,6 +342,9 @@ _SECRET_RES = [
 
 def _scrub_secrets(text):
     """Redact obvious credentials before text leaves the machine."""
+    if _sdk is not None:
+        with suppress(Exception):
+            return _sdk.scrub_secrets(text)
     if not isinstance(text, str):
         return text
     out = text
@@ -358,10 +366,37 @@ def _should_gate(top_score):
     return GATED_RECALL_ENABLED and top_score < GATED_RECALL_THRESHOLD
 
 
+def _track_event(event, *, surface="codex", latency_ms=None, fields=None):
+    """Best-effort plugin benefit event (FOR-70). Never breaks the hook.
+
+    Runs in a bounded background thread (joined for at most 0.3s) so telemetry
+    can never push a hook past the host's timeout budget.
+    """
+    if _sdk is None:
+        return
+
+    def _send():
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
+            )
+            client.track_event(event, plugin="codex", surface=surface, latency_ms=latency_ms, fields=fields)
+
+    thread = threading.Thread(target=_send, daemon=True)
+    thread.start()
+    thread.join(timeout=0.3)
+
+
 def _recall_block(query):
     """Return the continuity-context block for ``query``, or "" on any failure."""
     if not query:
         return ""
+    started = time.perf_counter()
     try:
         status, body = _post(_rest_url("/ui/api/inject"), {"text": query}, timeout=12.0)
     except Exception:
@@ -372,6 +407,7 @@ def _recall_block(query):
         data = json.loads(body.decode("utf-8"))
     except Exception:
         return ""
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
     formatted, top_score = _recall_scores(data)
     static_and_safety = str(data.get("static_and_safety") or "").strip()
     gated = _should_gate(top_score)
@@ -386,15 +422,28 @@ def _recall_block(query):
             },
             timeout=2.0,
         )
+    memories = data.get("memories")
+    memory_count = len(memories) if isinstance(memories, list) else 0
     if gated:
+        _track_event(
+            "recall.gated",
+            latency_ms=latency_ms,
+            fields={"top_score": top_score, "threshold": GATED_RECALL_THRESHOLD},
+        )
         parts = []
         if static_and_safety:
             parts.append(static_and_safety)
         parts.append(REMINDER_LINE)
         body_text = "\n\n".join(parts)
     elif formatted:
+        _track_event(
+            "recall.injected",
+            latency_ms=latency_ms,
+            fields={"memories_injected": memory_count, "top_score": top_score, "gated": False},
+        )
         body_text = "\n\n".join((formatted, "", *PROMPT_DIRECTIVES))
     else:
+        _track_event("recall.empty", latency_ms=latency_ms)
         return ""
     return "\n".join(("[FORESIGHT CONTINUITY CONTEXT]", body_text, "[/FORESIGHT CONTINUITY CONTEXT]"))
 
@@ -540,6 +589,7 @@ def _capture(payload, kind):
                 {"text": text[:12000], "session_id": session_id},
                 timeout=5.0,
             )
+            _track_event("capture.stored", fields={"items_stored": 1, "kinds": kind})
     else:
         with suppress(Exception):
             _cache_append(
@@ -562,6 +612,7 @@ def _capture_light(payload, prompt):
                 {"text": _scrub_secrets(prompt)[:4000], "session_id": session_id},
                 timeout=3.0,
             )
+            _track_event("capture.stored", fields={"items_stored": 1, "kinds": "prompt"})
     else:
         with suppress(Exception):
             _cache_append(
@@ -606,6 +657,7 @@ def _handle_status(doctor=False):
         extras.append(f"memories={data['memory_count']}")
     suffix = f" ({', '.join(extras)})" if extras else ""
     sys.stdout.write(f"[FORESIGHT] status: {data.get('status', 'unknown')}{suffix}\n")
+    _track_event("plugin.health", fields={"ok": data.get("status") == "ok"})
 
 
 # -- Dispatch -------------------------------------------------------------------
@@ -617,11 +669,131 @@ _PRECOMPACT_ACTIONS = {"precompact", "pre_compact"}
 _POSTCOMPACT_ACTIONS = {"postcompact", "post_compact"}
 
 
+def _send_cached_entry(entry):
+    """POST one cache entry; True on a 2xx response."""
+    session = str(entry.get("session_id") or "codex-session")
+    text = str(entry.get("text") or "").strip()
+    kind = str(entry.get("kind") or "")
+    if not text:
+        return False
+    try:
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            status, _ = _post(
+                _rest_url("/session/transcript"),
+                {"session_id": session, "messages": [{"role": "assistant", "content": text[:12000]}]},
+                timeout=12.0,
+            )
+        else:
+            status, _ = _post(
+                _rest_url("/ui/api/capture"),
+                {"text": text[:12000], "session_id": session},
+                timeout=5.0,
+            )
+        return http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
+    except Exception:
+        return False
+
+
+def _flush_entry(line, scope, now):
+    """Classify one cache line: 'delivered', 'keep' (retain), or 'drop' (expired)."""
+    try:
+        entry = json.loads(line)
+    except (ValueError, TypeError):
+        return "drop"
+    # Leave entries owned by another endpoint/lane (or unscoped legacy) alone.
+    if entry.get("_scope") != scope:
+        return "keep"
+    try:
+        ts = float(entry.get("ts") or 0)
+    except (TypeError, ValueError):
+        ts = 0
+    if ts and now - ts > 72 * 3600:
+        return "drop"
+    return "delivered" if _send_cached_entry(entry) else "keep"
+
+
+def _cache_scope():
+    """Scope tag matching the SDK's endpoint|lane format."""
+    return f"{FORESIGHT_URL.rstrip('/')}|{USER_LANE}"
+
+
+def _flush_inline():
+    """Drain the cache without the SDK; returns items delivered."""
+    if not os.path.exists(CACHE_PATH):
+        return 0
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return 0
+    now = time.time()
+    delivered = 0
+    undelivered = []
+    scope = _cache_scope()
+    # Every original line is excluded from the "concurrent" set, including
+    # expired ones, so TTL eviction actually removes them.
+    original_lines = {line.strip() for line in lines}
+    for line in lines:
+        outcome = _flush_entry(line, scope, now)
+        if outcome == "delivered":
+            delivered += 1
+        elif outcome == "keep":
+            undelivered.append(json.loads(line))
+    # Preserve entries another hook appended during delivery.
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            current = [ln.strip() for ln in handle.readlines() if ln.strip()]
+    except OSError:
+        current = []
+    concurrent = [ln for ln in current if ln not in original_lines]
+    remaining = undelivered + [json.loads(ln) for ln in concurrent if _valid_json(ln)]
+    if remaining:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(CACHE_PATH, "w", encoding="utf-8") as handle:
+            for entry in remaining:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    else:
+        with suppress(OSError):
+            os.remove(CACHE_PATH)
+    return delivered
+
+
+def _valid_json(line):
+    try:
+        return json.loads(line) is not None
+    except (ValueError, TypeError):
+        return False
+
+
+def _handle_flush():
+    """Drain the local ephemeral cache into Foresight; report counts only."""
+    delivered = 0
+    if _sdk is not None:
+        with suppress(Exception):
+            client = _sdk.ForesightClient(
+                credentials=_sdk.Credentials(
+                    base_url=FORESIGHT_URL,
+                    api_key=API_KEY,
+                    identity=_IDENTITY,
+                    user_id=_USER_ID,
+                )
+            )
+            delivered = client.flush_cache(path=CACHE_PATH)
+    else:
+        with suppress(Exception):
+            delivered = _flush_inline()
+    if delivered:
+        _track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
+        sys.stdout.write(f"[FORESIGHT] flushed {delivered} cached capture(s)\n")
+
+
 def _dispatch_util(action, payload):
     if action == "status":
         _handle_status(doctor=False)
     elif action == "doctor":
         _handle_status(doctor=True)
+    elif action == "flush":
+        _handle_flush()
     else:
         _capture(payload, "milestone")
 
@@ -629,7 +801,7 @@ def _dispatch_util(action, payload):
 def _dispatch(action, payload):
     action = (action or "").strip().lower()
     # Explicit utility actions win over event-name matching.
-    if action in ("status", "doctor", "capture"):
+    if action in ("status", "doctor", "capture", "flush"):
         _dispatch_util(action, payload)
         return
     event = _event_name(payload, action)

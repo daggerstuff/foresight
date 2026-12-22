@@ -1,7 +1,7 @@
 # Foresight plugin SDK — Python
 
 Single-file, stdlib-only SDK for Python hook/provider targets (Claude
-hooks, Hermes provider, DSH plugin, generic hooks). Version `0.1.0`
+hooks, Hermes provider, DSH plugin, generic hooks). Version `0.2.0`
 (`__version__`).
 
 ## Usage
@@ -33,7 +33,12 @@ with contextlib.suppress(Exception):
 | `post_json` | stdlib `http.client` POST (no redirect following); raises `ForesightHTTPError` (>=400) / `ForesightError` (transport, 3xx, invalid URL) |
 | `read_hook_input` | stdin JSON hook payload → `dict` (`{}` on failure) |
 | `parse_sse_result` / `mcp_result_text` | MCP `tools/call` response flattening |
-| `ForesightClient` | `inject_context` (`/ui/api/inject`), `capture_text` (`/ui/api/capture`, returns `bool`), `capture_transcript` (`/session/transcript`, returns `bool`), `post_telemetry` (returns `bool`), `track_event` (`/ui/api/telemetry/event`, FOR-70), `call_tool` (MCP `/mcp`) |
+| `ForesightClient` | `inject_context` (`/ui/api/inject`), `recall` (structured recall: formatted + counts/scores/latency), `health` (`/health`), `capture_text` (`/ui/api/capture`, returns `bool`), `capture_transcript` (`/session/transcript`, returns `bool`), `post_telemetry` (returns `bool`), `track_event` (`/ui/api/telemetry/event`, FOR-70), `flush_cache` (drain local cache → server), `call_tool` (MCP `/mcp`) |
+| `scrub_secrets` / `scrub_messages` | credential/token/PEM scrubbing (FOR-46) shared by every Python hook/provider |
+| `format_recall_marker` / `format_capture_marker` / `format_gated_marker` | one-line benefit markers (FOR-70) |
+| `gating_enabled` / `gating_threshold` / `should_gate` | gated-recall decision helpers (FOR-1) |
+| `first_text` / `prompt_text` / `session_id` / `message_text` / `transcript_tail` | host-payload dialect helpers |
+| `cache_append` / `cache_recent` / `cache_pop` | local ephemeral hook cache (JSONL, TTL + size bounded) |
 
 ## Error contract
 

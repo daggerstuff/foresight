@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +91,23 @@ def _get_client() -> _Client:
     )
     user_id = re.sub(r"[^A-Za-z0-9_-]", "_", raw_uid).strip("_") or "default"
 
-    return _Client(base_url, api_key, user_id)
+    # Mirror the hook writers' lane derivation: explicit user id, else the
+    # identity prefix before "@".
+    raw_user = (
+        get_secret("FORESIGHT_USER_ID", "") or os.environ.get("FORESIGHT_USER_ID", "") or str(cfg.get("user_id") or "")
+    )
+    raw_identity = (
+        get_secret("FORESIGHT_IDENTITY", "")
+        or os.environ.get("FORESIGHT_IDENTITY", "")
+        or str(cfg.get("identity") or "")
+    )
+    # Keep the lane empty when no identity was configured: the hook writers
+    # and SDK tag such captures with an empty lane.
+    lane = raw_user or (raw_identity.split("@", 1)[0] if raw_identity else "")
+
+    client = _Client(base_url, api_key, user_id)
+    client.lane = lane
+    return client
 
 
 def _cmd_status(_args: argparse.Namespace) -> None:
@@ -110,8 +127,10 @@ def _cmd_status(_args: argparse.Namespace) -> None:
         sys.stdout.write(f" connected ✓ ({latency}ms)\n")
         if health.get("count") is not None:
             sys.stdout.write(f"  Total Memories: {health['count']}\n")
+        client.track_event("plugin.health", fields={"ok": True})
     else:
         sys.stdout.write(f" FAILED ✗\n  Error: {health.get('error')}\n")
+        client.track_event("plugin.health", fields={"ok": False})
         return
 
     # Fetch recent memories
@@ -125,6 +144,45 @@ def _cmd_status(_args: argparse.Namespace) -> None:
     except Exception as exc:
         sys.stdout.write(f"\n  (Could not fetch recent memories: {exc})\n")
     sys.stdout.write("\n")
+
+
+def _cmd_doctor(_args: argparse.Namespace) -> None:
+    """Detailed plugin health: config, endpoint probes, and telemetry summary."""
+    client = _get_client()
+    sys.stdout.write("\n🩺 Foresight Plugin Doctor (hermes)\n")
+    sys.stdout.write("─" * 45 + "\n")
+    sys.stdout.write(f"  Server URL:    {client.base_url}\n")
+    sys.stdout.write(f"  Identity Lane: {client.user_id or '(default)'}\n")
+    sys.stdout.write(f"  API Key:       {'set' if client.api_key else 'unset'}\n")
+
+    checks: list[tuple[str, bool, str]] = []
+    health = client.health()
+    checks.append(
+        ("server /memories", bool(health.get("ok")), str(health.get("error") or f"{health.get('latency_ms')}ms"))
+    )
+    try:
+        client.inject("doctor probe", max_memories=1)
+        checks.append(("POST /inject", True, "ok"))
+    except Exception as exc:
+        checks.append(("POST /inject", False, str(exc)))
+    try:
+        client.request("GET", "/health", timeout=3.5)
+        checks.append(("GET /health", True, "ok"))
+    except Exception as exc:
+        checks.append(("GET /health", False, str(exc)))
+    try:
+        res = client.request("GET", "/ui/api/telemetry", timeout=5.0)
+        telemetry = res.get("telemetry", {}) if isinstance(res, dict) else {}
+        counts = (telemetry.get("plugin_events") or {}).get("counts") or {}
+        checks.append(("GET /ui/api/telemetry", True, f"{len(counts)} plugin events"))
+    except Exception as exc:
+        checks.append(("GET /ui/api/telemetry", False, str(exc)))
+
+    sys.stdout.write("\n  Checks:\n")
+    for name, ok, detail in checks:
+        sys.stdout.write(f"    [{'pass' if ok else 'fail'}] {name}: {detail}\n")
+    failed = sum(1 for _, ok, _ in checks if not ok)
+    sys.stdout.write(f"\n  Summary: {len(checks) - failed}/{len(checks)} passed\n\n")
 
 
 def _cmd_search(args: argparse.Namespace) -> None:
@@ -281,11 +339,148 @@ def _cmd_test(_args: argparse.Namespace) -> None:
     sys.stdout.write("\n✓ All tests passed! Foresight is fully operational and hands-off.\n\n")
 
 
+_CACHE_TTL_SECONDS = 72 * 3600
+
+
+def _cache_lane(client: Any) -> str:
+    """Lane matching the hook cache writers (identity prefix before "@", may be empty)."""
+    lane = getattr(client, "lane", None)
+    if lane is not None:
+        return str(lane)
+    return str(getattr(client, "user_id", "") or "")
+
+
+def _cache_scope_for(client: Any) -> str:
+    """Scope tag matching the hook/SDK format: rest_url|lane."""
+    base = str(getattr(client, "base_url", "") or "").rstrip("/")
+    try:
+        sdk = importlib.import_module("foresight_plugin_sdk")
+        base = sdk.rest_base(base).rstrip("/")
+    except Exception:
+        if base.endswith("/mcp"):
+            base = base[: -len("/mcp")].rstrip("/")
+    return f"{base}|{_cache_lane(client)}"
+
+
+def _partition_cache_lines(raw_lines: list[str], now: float, scope: str) -> tuple[list[str], list[str]]:
+    """Split lines into (deliverable, preserved).
+
+    Only entries owned by this endpoint|lane are deliverable; entries for
+    another scope (or unscoped legacy entries) are preserved untouched.
+    Expired entries in our scope are dropped.
+    """
+    deliverable: list[str] = []
+    preserved: list[str] = []
+    for line in raw_lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("_scope") != scope:
+            preserved.append(line)
+            continue
+        try:
+            ts = float(entry.get("ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if ts and now - ts > _CACHE_TTL_SECONDS:
+            continue
+        deliverable.append(line)
+    return deliverable, preserved
+
+
+def _send_cache_entry(client: Any, line: str) -> bool:
+    """Deliver one cache entry; returns True when the server accepted it."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return False
+    session = str(entry.get("session_id") or "foresight-session")
+    text = str(entry.get("text") or "").strip()
+    kind = str(entry.get("kind") or "")
+    if not text:
+        return False
+    try:
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            client.request(
+                "POST",
+                "/session/transcript",
+                body={
+                    "session_id": session,
+                    "messages": [{"role": "assistant", "content": text[:12000]}],
+                },
+                timeout=30.0,
+            )
+        else:
+            client.request(
+                "POST",
+                "/ui/api/capture",
+                body={"text": text[:12000], "session_id": session},
+                timeout=5.0,
+            )
+        return True
+    except Exception as exc:
+        sys.stderr.write(f"  Failed to flush entry: {exc}\n")
+        return False
+
+
+def _cmd_flush(_args: argparse.Namespace) -> None:
+    """Flush the shared local hook cache (``~/.cache/foresight/hook-cache.jsonl``) to Foresight."""
+    client = _get_client()
+    # Deliver with the same lane the cache scope uses (identity prefix before
+    # "@"), so flushed captures land in the identity that wrote them.
+    client.user_id = _cache_lane(client)
+    cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    cache_path = Path(cache_home) / "foresight" / "hook-cache.jsonl"
+    if not cache_path.exists():
+        sys.stdout.write("\n  Local hook cache is empty — nothing to flush.\n\n")
+        return
+    raw_lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    scope = _cache_scope_for(client)
+    lines, preserved = _partition_cache_lines(raw_lines, time.time(), scope)
+    delivered = 0
+    undelivered: list[str] = []
+    for line in lines:
+        if _send_cache_entry(client, line):
+            delivered += 1
+        else:
+            undelivered.append(line)
+    if delivered:
+        client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
+    original = set(raw_lines)
+    try:
+        current = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        current = []
+    concurrent = [line for line in current if line not in original]
+    remaining = undelivered + preserved + concurrent
+    if remaining:
+        tmp = cache_path.with_suffix(".tmp")
+        data = ("\n".join(remaining) + "\n").encode("utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+        finally:
+            os.close(fd)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, cache_path)
+    else:
+        cache_path.unlink(missing_ok=True)
+    sys.stdout.write(f"\n  Flushed {delivered}/{len(lines)} cached capture(s) to {client.base_url}.\n\n")
+
+
 def foresight_command(args: argparse.Namespace) -> None:
     """Main entry point for ``hermes foresight ...`` commands."""
     sub = getattr(args, "foresight_action", None)
     if sub == "status":
         _cmd_status(args)
+    elif sub == "doctor":
+        _cmd_doctor(args)
+    elif sub == "flush":
+        _cmd_flush(args)
     elif sub == "search":
         _cmd_search(args)
     elif sub == "remember":
@@ -306,6 +501,12 @@ def register_cli(subparser: argparse.ArgumentParser) -> None:
 
     # status
     subs.add_parser("status", help="Show Foresight server connection, stats, and identity")
+
+    # doctor
+    subs.add_parser("doctor", help="Run plugin health checks against the Foresight server")
+
+    # flush
+    subs.add_parser("flush", help="Flush the local ephemeral hook cache into Foresight")
 
     # search
     search_p = subs.add_parser("search", help="Search shared memories")

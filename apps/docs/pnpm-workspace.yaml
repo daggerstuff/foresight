@@ -11,6 +11,8 @@ overrides:
   # ws: CVE-2026-140009 (DoS via unbounded automatic pong), fixed in 7.5.14 / 8.23.0
   'ws@7': 7.5.14
   'ws@8': 8.23.0
+  # parse5: CVE-2026-133245 (DoS via malformed Unicode), fixed in 8.1.1
+  parse5: 8.1.1
   # cross-spawn: ReDoS, fixed in 7.1.2
   cross-spawn: 7.1.2
   # joi: CVE-2026-118772 (DoS via inefficient regular expression), fixed in 17.13.9

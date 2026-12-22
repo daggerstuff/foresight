@@ -54,7 +54,7 @@ Add to `~/.mastracode/plugins/plugins.json`:
       "specifier": "~/pixelated/foresight/plugins/mastracode",
       "path": "~/pixelated/foresight/plugins/mastracode",
       "entry": "src/index.ts",
-      "version": "1.0.0"
+      "version": "1.1.0"
     }
   }
 }

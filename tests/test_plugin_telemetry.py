@@ -249,7 +249,7 @@ class TestSdkTrackEvent:
                 raise sdk.ForesightError("server offline")
 
         client = FailingClient(credentials=sdk.Credentials(base_url="http://x"))
-        assert client.track_event("capture.stored", plugin="hermes") is None
+        assert client.track_event("capture.stored", plugin="hermes") is False
 
 
 class TestEventSchema:

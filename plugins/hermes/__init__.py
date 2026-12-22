@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -147,6 +148,75 @@ _DEFAULT_GLYPH = "🔮"
 _USER_AGENT = "hermes-foresight/2.0"
 _MASKED_FIELD = True
 _HTTP_CLIENT_ERROR = 400
+
+
+def _load_plugin_sdk():
+    """Import the shared Python plugin SDK when available (FOR-69)."""
+    here = Path(__file__).resolve().parent
+    candidates = [here, here.parent / "sdk" / "python"]
+    for candidate in candidates:
+        text = str(candidate)
+        if candidate.is_dir() and text not in sys.path:
+            sys.path.insert(0, text)
+    return importlib.import_module("foresight_plugin_sdk")
+
+
+try:
+    _sdk = _load_plugin_sdk()
+except Exception:
+    _sdk = None
+
+
+# Local fallback patterns so scrubbing still works when the shared SDK is not
+# vendored next to the plugin (install.sh --copy / --remote).
+_LOCAL_SECRET_PATTERNS = [
+    re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)"
+    ),
+    re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[0-9a-zA-Z-]{10,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+\b"),
+    re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis|amqp|mssql):\/\/[^\s:@]+:[^\s:@]+@[^\s\/]+"),
+    re.compile(
+        r"(?i)\baws_secret_access_key[\"']?\s*[:=]\s*"
+        r"(?:[\"'][A-Za-z0-9/+=]{40}[\"']|[A-Za-z0-9/+=]{40})"
+    ),
+    re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)"
+        r"[\"']?\s*[:=]\s*(?:\"[^\"]{4,}\"|'[^']{4,}'|[^\s\"',;]{4,})"
+    ),
+]
+
+
+def _scrub_secrets(text: str) -> str:
+    """Scrub credentials before any text leaves the process (fail-closed fallback)."""
+    if not isinstance(text, str):
+        return text
+    if _sdk is not None:
+        with suppress(Exception):
+            return _sdk.scrub_secrets(text)
+    out = text
+    for pattern in _LOCAL_SECRET_PATTERNS:
+        out = pattern.sub("[REDACTED-SECRET]", out)
+    return out
+
+
+def _scrub_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scrub every message's text content; never returns unredacted input."""
+    if _sdk is not None:
+        with suppress(Exception):
+            return _sdk.scrub_messages(messages)
+    cleaned = []
+    for message in messages:
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            cleaned.append({**message, "content": _scrub_secrets(message["content"])})
+        else:
+            cleaned.append(message)
+    return cleaned
 
 
 def _load_config(hermes_home: Path | None) -> dict[str, Any]:
@@ -292,7 +362,7 @@ class _Client:
     ) -> dict[str, Any]:
         """Surface relevant memories and context blocks."""
         body: dict[str, Any] = {
-            "conversation_text": query,
+            "conversation_text": _scrub_secrets(query),
             "max_memories": max_memories,
             "max_chars": max_chars,
             "include_details": include_details,
@@ -313,7 +383,7 @@ class _Client:
         """Search memories via hybrid/semantic/keyword query."""
         payload: dict[str, Any] = {
             "query_type": query_type,
-            "query": query,
+            "query": _scrub_secrets(query),
             "limit": limit,
             "use_hybrid": use_hybrid,
         }
@@ -325,7 +395,7 @@ class _Client:
         """Store a durable memory."""
         write = write or MemoryWrite()
         body: dict[str, Any] = {
-            "content": content,
+            "content": _scrub_secrets(content),
             "category": write.category,
             "importance": write.importance,
             "tags": write.tags or [],
@@ -338,7 +408,7 @@ class _Client:
 
     def reflect(self, question: str) -> Any:
         """Synthesize multi-hop reasoning across disparate memories."""
-        return self.request("POST", "/reflect", body={"question": question}, timeout=15.0)
+        return self.request("POST", "/reflect", body={"question": _scrub_secrets(question)}, timeout=15.0)
 
     def profile(self, format_type: str = "json") -> Any:
         """Fetch synthesized user profile, preferences, and mental models."""
@@ -363,7 +433,7 @@ class _Client:
         """Distill session transcript into persistent memory."""
         body: dict[str, Any] = {
             "session_id": session_id,
-            "messages": messages,
+            "messages": _scrub_messages(messages),
             "infer": infer,
         }
         if project_path:
@@ -372,6 +442,26 @@ class _Client:
             body["user_id"] = user_id
         return self.request("POST", "/session/transcript", body=body, timeout=30.0)
 
+    def track_event(
+        self,
+        event: str,
+        *,
+        surface: str = "hermes",
+        latency_ms: float | None = None,
+        fields: dict[str, Any] | None = None,
+    ) -> bool:
+        """Best-effort plugin benefit event (FOR-70); never raises."""
+        body: dict[str, Any] = {"event": event, "plugin": "hermes", "surface": surface}
+        if latency_ms is not None:
+            body["latency_ms"] = latency_ms
+        if fields:
+            body["fields"] = fields
+        try:
+            self.request("POST", "/ui/api/telemetry/event", body=body, timeout=2.0)
+            return True
+        except Exception:
+            return False
+
 
 def _quiet(label: str, fn: Callable[[], Any]) -> Any:
     try:
@@ -379,6 +469,33 @@ def _quiet(label: str, fn: Callable[[], Any]) -> Any:
     except Exception as exc:
         logger.debug("Foresight %s failed: %s", label, exc)
         return None
+
+
+def _parse_inject_payload(out: Any) -> tuple[str, list[Any], float, int]:
+    """Extract (formatted, memories, top_score, blocks) from an inject response."""
+    formatted = ""
+    memories: list[Any] = []
+    top_score = 0.0
+    blocks = 0
+    if not isinstance(out, dict):
+        return formatted, memories, top_score, blocks
+    formatted = str(out.get("formatted") or out.get("context") or out.get("text") or "").strip()
+    raw_memories = out.get("memories")
+    if isinstance(raw_memories, list):
+        memories = raw_memories
+    try:
+        top_score = float(out.get("top_score") or 0.0)
+    except (TypeError, ValueError):
+        top_score = 0.0
+    if not top_score and memories and isinstance(memories[0], dict):
+        try:
+            top_score = float(memories[0].get("combined_score") or 0.0)
+        except (TypeError, ValueError):
+            top_score = 0.0
+    if _sdk is not None:
+        with suppress(Exception):
+            blocks = _sdk.count_blocks(out)
+    return formatted, memories, top_score, blocks
 
 
 def _schema(name: str, description: str, properties: dict | None = None, required: tuple = ()) -> dict[str, Any]:
@@ -597,6 +714,7 @@ class ForesightMemoryProvider(MemoryProvider):
             if self._last_prefetch_query == clean_query and self._last_prefetch_cache:
                 return self._last_prefetch_cache
 
+        started = time.perf_counter()
         try:
             out = self._client.inject(
                 query=clean_query,
@@ -612,13 +730,11 @@ class ForesightMemoryProvider(MemoryProvider):
                 self._last_prefetch_query = ""
             return ""
 
-        formatted = ""
-        memories = []
-        if isinstance(out, dict):
-            formatted = str(out.get("formatted") or out.get("context") or out.get("text") or "").strip()
-            memories = out.get("memories") or []
+        latency_ms = round((time.perf_counter() - started) * 1000, 1)
+        formatted, memories, top_score, blocks = _parse_inject_payload(out)
 
         if not formatted:
+            self._track_event_async("recall.empty", latency_ms=latency_ms)
             with self._lock:
                 self._last_recall_status = None
                 self._last_prefetch_cache = ""
@@ -633,6 +749,16 @@ class ForesightMemoryProvider(MemoryProvider):
                 count = int(m.group(1))
 
         injected_block = f"## Foresight Memory\n{formatted}"
+        self._track_event_async(
+            "recall.injected",
+            latency_ms=latency_ms,
+            fields={
+                "memories_injected": count,
+                "blocks_injected": blocks,
+                "top_score": top_score,
+                "gated": False,
+            },
+        )
 
         with self._lock:
             self._last_recall_status = RecallStatus(
@@ -652,6 +778,17 @@ class ForesightMemoryProvider(MemoryProvider):
         """Return status of the most recent prefetch for deterministic UI indicators."""
         with self._lock:
             return self._last_recall_status
+
+    def _track_event_async(self, event: str, **kwargs: Any) -> None:
+        """Send a benefit event off the recall path so telemetry cannot add latency."""
+        client = self._client
+        if client is None:
+            return
+
+        def _work() -> None:
+            client.track_event(event, **kwargs)
+
+        spawn_context_thread(_work, name="foresight-telemetry").start()
 
     # -- Distillation & Lifecycle Hooks ---------------------------------------
 
@@ -909,6 +1046,7 @@ class ForesightMemoryProvider(MemoryProvider):
                     status_info["memories_in_brain"] = health["count"]
             else:
                 status_info["connection"] = f"degraded / unreachable ({health.get('error')})"
+            probe_client.track_event("plugin.health", fields={"ok": bool(health.get("ok"))})
         except Exception as exc:
             status_info["connection"] = f"unreachable ({exc})"
 
@@ -923,7 +1061,14 @@ class ForesightMemoryProvider(MemoryProvider):
         if not self._client:
             return tool_error("Foresight provider not initialized")
         try:
-            return json.dumps(self._dispatch(tool_name, args), indent=2)
+            started = time.perf_counter()
+            result = self._dispatch(tool_name, args)
+            self._track_event_async(
+                "tool.called",
+                latency_ms=round((time.perf_counter() - started) * 1000, 1),
+                fields={"tool": tool_name},
+            )
+            return json.dumps(result, indent=2)
         except Exception as exc:
             return tool_error(str(exc))
 

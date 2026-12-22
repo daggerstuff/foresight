@@ -104,18 +104,18 @@ Status: ✅ native plugin · 🔌 MCP/REST wiring only · 📋 planned (P-FOR-58
 
 | Agent target | MCP | REST/hooks | Skills/rules | Extension/provider | Status UI | Transcript capture | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `claude-code` | ✅ `.mcp.json` | ✅ hooks | ✅ `SKILL.md` | — | — | ✅ Stop/SessionEnd | `plugins/claude` |
+| `claude-code` | ✅ `.mcp.json` | ✅ hooks + `flush` + `sessionstart` | ✅ `SKILL.md` | — | ✅ `status`/`doctor` | ✅ Stop/SessionEnd/PreCompact | `plugins/claude` |
 | `claude-desktop` | ✅ stdio/http | — | — | — | — | — | same plugin, `--desktop` |
-| `hermes` | — | ✅ REST | — | ✅ provider | ✅ `recall_status` | ✅ sync_turn/pre_compress/session_end | `plugins/hermes` |
+| `hermes` | — | ✅ REST | — | ✅ provider | ✅ `recall_status` + `doctor`/`flush` | ✅ sync_turn/pre_compress/session_end | `plugins/hermes` |
 | `mastracode` | ✅ `/mcp` tools/call | ✅ REST | — | ✅ TS plugin | 📋 | ✅ processOutputResult | `plugins/mastracode` |
-| `opencode` | ✅ | ✅ autoinject | — | ✅ JS plugin | — | 📋 | `foresight-autoinject.js` (audit FOR-72) |
-| `copilot` | — | ✅ sessionStart hook | — | — | — | — | `foresight-copilot-hook.json` (audit FOR-72) |
-| `gemini-cli` / `antigravity` | 📋 | 📋 | 📋 `GEMINI.md` | 📋 | — | 📋 | FOR-74 |
-| `codex` | 📋 | 📋 | 📋 `AGENTS.md` | 📋 | — | 📋 | FOR-75 |
+| `opencode` | ✅ | ✅ autoinject | — | ✅ JS plugin | — | ✅ turn capture | `plugins/opencode` |
+| `copilot` | — | ✅ hooks | — | — | ✅ `status`/`doctor` | ✅ sessionEnd | `plugins/copilot` |
+| `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` (gemini-cli) + rules/skills (antigravity) | — | ✅ `status`/`doctor` | ✅ gemini-cli SessionEnd/PreCompress; antigravity Stop | `plugins/gemini` |
+| `codex` | ✅ `config.toml` | ✅ hooks + `flush` | ✅ `AGENTS.md` + skill | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompact | `plugins/codex` |
 | `omo` | 📋 | 📋 | 📋 | 📋 | 📋 | 📋 | FOR-76 |
 | `deepseek-harness` | 📋 | 📋 | 📋 | 📋 dsh-market | 📋 | 📋 | FOR-77 (pairs with FOR-29) |
 | `pi` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-78 |
-| `ohmypi` | ✅ | ✅ | — | ✅ TS extension | — | 📋 | `foresight-omp-extension.ts` (audit FOR-72; FOR-79) |
+| `ohmypi` | ✅ | ✅ | — | ✅ TS extension | — | ✅ agent_end | `plugins/ohmypi` |
 | `devin` | 📋 | 📋 | 📋 skills | 📋 | — | 📋 | FOR-81 |
 | `cursor` | 📋 | 📋 | 📋 rules | 📋 | — | 📋 | FOR-82 |
 | `goose` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-83 |
