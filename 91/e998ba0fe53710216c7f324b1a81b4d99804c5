@@ -1,0 +1,23 @@
+plugins/sdk/python/foresight_plugin_sdk.py
+  s_5f7aa124f48f64::t_43f899b37fa2d7 1106,1121-1123,1126-1143,1145-1149,1156,1161,1165,1169,1171-1173
+plugins/sdk/python/tests/test_plugin_sdk.py
+  s_5f7aa124f48f64::t_0fa0b65e3c820d 894-909
+  s_5f7aa124f48f64::t_f539dd644bdd32 873-879,881-883,887-889
+  s_5f7aa124f48f64::t_cefd3dad1f1bae 880
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "91e998ba0fe53710216c7f324b1a81b4d99804c5",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
