@@ -1,7 +1,7 @@
 # Foresight plugin SDK — Python
 
 Single-file, stdlib-only SDK for Python hook/provider targets (Claude
-hooks, Hermes provider, DSH plugin, generic hooks). Version `0.1.0`
+hooks, Hermes provider, DSH plugin, generic hooks). Version `0.2.0`
 (`__version__`).
 
 ## Usage

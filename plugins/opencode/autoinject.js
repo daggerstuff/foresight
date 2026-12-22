@@ -441,6 +441,8 @@ function getSessionState(sessionId) {
       lastAssistantMessage: '',
       lastInjectedFor: '',
       lastInjectedBlock: '',
+      lastCapturedFor: '',
+      lastAssistantMessage: '',
       lastFailureAt: 0,
     })
   }
@@ -448,10 +450,10 @@ function getSessionState(sessionId) {
 }
 
 function extractSessionId(input, ctx) {
-  if (input && (input.sessionId || input.session_id))
-    return input.sessionId ?? input.session_id
-  if (ctx && (ctx.sessionId || ctx.session_id))
-    return ctx.sessionId ?? ctx.session_id
+  if (input && (input.sessionID || input.sessionId || input.session_id))
+    return input.sessionID ?? input.sessionId ?? input.session_id
+  if (ctx && (ctx.sessionID || ctx.sessionId || ctx.session_id))
+    return ctx.sessionID ?? ctx.sessionId ?? ctx.session_id
   return 'default'
 }
 
@@ -523,6 +525,26 @@ export const ForesightAutoInject = async (_ctx) => {
 
       const sessionId = extractSessionId(input, _ctx)
       const state = getSessionState(sessionId)
+      if (Array.isArray(input?.messages)) {
+        for (let i = input.messages.length - 1; i >= 0; i--) {
+          const msg = input.messages[i]
+          if (msg && (msg.role === 'assistant' || msg.sender === 'assistant')) {
+            const content =
+              typeof msg.content === 'string'
+                ? msg.content
+                : Array.isArray(msg.parts)
+                  ? msg.parts
+                      .filter((p) => p?.type === 'text' && p.text)
+                      .map((p) => p.text)
+                      .join(' ')
+                  : ''
+            if (content) {
+              state.lastAssistantMessage = content
+              break
+            }
+          }
+        }
+      }
       const query = scrubSecrets(extractUserQuery(input, state)).trim()
 
       // Always ensure behavioral instructions are present
@@ -542,6 +564,18 @@ export const ForesightAutoInject = async (_ctx) => {
           output.system.push(state.lastInjectedBlock)
         }
         return
+      }
+
+      // `chat.message` only sees user messages, so capture the completed turn
+      // here: a new user query paired with the previous assistant reply.
+      if (query && state.lastAssistantMessage && query !== state.lastCapturedFor) {
+        state.lastCapturedFor = query
+        void callAutoCapture(
+          sessionId,
+          query,
+          state.lastAssistantMessage,
+          creds,
+        )
       }
 
       const started = Date.now()

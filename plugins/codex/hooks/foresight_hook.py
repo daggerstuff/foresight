@@ -665,6 +665,69 @@ _PRECOMPACT_ACTIONS = {"precompact", "pre_compact"}
 _POSTCOMPACT_ACTIONS = {"postcompact", "post_compact"}
 
 
+def _send_cached_entry(entry):
+    """POST one cache entry; True on a 2xx response."""
+    session = str(entry.get("session_id") or "codex-session")
+    text = str(entry.get("text") or "").strip()
+    kind = str(entry.get("kind") or "")
+    if not text:
+        return False
+    try:
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            status, _ = _post(
+                _rest_url("/session/transcript"),
+                {"session_id": session, "messages": [{"role": "assistant", "content": text[:12000]}]},
+                timeout=12.0,
+            )
+        else:
+            status, _ = _post(
+                _rest_url("/ui/api/capture"),
+                {"text": text[:12000], "session_id": session},
+                timeout=5.0,
+            )
+        return http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
+    except Exception:
+        return False
+
+
+def _flush_inline():
+    """Drain the cache without the SDK; returns items delivered."""
+    if not os.path.exists(CACHE_PATH):
+        return 0
+    try:
+        with open(CACHE_PATH, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return 0
+    now = time.time()
+    delivered = 0
+    undelivered = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        try:
+            ts = float(entry.get("ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if ts and now - ts > 72 * 3600:
+            continue
+        if _send_cached_entry(entry):
+            delivered += 1
+        else:
+            undelivered.append(entry)
+    if undelivered:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(CACHE_PATH, "w", encoding="utf-8") as handle:
+            for entry in undelivered:
+                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    else:
+        with suppress(OSError):
+            os.remove(CACHE_PATH)
+    return delivered
+
+
 def _handle_flush():
     """Drain the local ephemeral cache into Foresight; report counts only."""
     delivered = 0
@@ -679,6 +742,9 @@ def _handle_flush():
                 )
             )
             delivered = client.flush_cache(path=CACHE_PATH)
+    else:
+        with suppress(Exception):
+            delivered = _flush_inline()
     if delivered:
         _track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
         sys.stdout.write(f"[FORESIGHT] flushed {delivered} cached capture(s)\n")

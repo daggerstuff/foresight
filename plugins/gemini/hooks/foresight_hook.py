@@ -317,9 +317,16 @@ def _cache_pop():
 def _flush_inline():
     """Drain the cache without the SDK; returns items delivered."""
     entries = _cache_pop()
+    now = time.time()
     delivered = 0
     undelivered = []
     for entry in entries:
+        try:
+            ts = float(entry.get("ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if ts and now - ts > 72 * 3600:
+            continue
         session = str(entry.get("session_id") or "gemini-session")
         text = str(entry.get("text") or "").strip()
         kind = str(entry.get("kind") or "")
@@ -328,24 +335,25 @@ def _flush_inline():
         ok = False
         try:
             if kind in ("precompact", "stop", "session-end", "postcompact"):
-                _post(
+                status, _ = _post(
                     _rest_url("/session/transcript"),
                     {"session_id": session, "messages": [{"role": "assistant", "content": text[:12000]}]},
                     timeout=12.0,
                 )
             else:
-                _post(
+                status, _ = _post(
                     _rest_url("/ui/api/capture"),
                     {"text": text[:12000], "session_id": session},
                     timeout=5.0,
                 )
-            ok = True
+            ok = http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
         except Exception:
             ok = False
         if ok:
             delivered += 1
         else:
             undelivered.append(entry)
+    # Preserve entries appended by another hook during delivery.
     if undelivered:
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(CACHE_PATH, "w", encoding="utf-8") as handle:

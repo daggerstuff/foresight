@@ -293,23 +293,23 @@ export function createForesightProcessor(
       }
 
       if (userText && assistantText) {
-        const captured = await autoCaptureTurn(
-          threadId,
-          userText,
-          assistantText,
-          config,
+        // Fire-and-forget: never block the host response on distillation. The
+        // capture.stored event is emitted only once the call succeeds.
+        void autoCaptureTurn(threadId, userText, assistantText, config).then(
+          (captured) => {
+            if (captured) {
+              void trackEvent(
+                'capture.stored',
+                {
+                  plugin: 'mastracode',
+                  surface: 'mastracode',
+                  fields: { items_stored: 1, kinds: 'turn' },
+                },
+                config,
+              )
+            }
+          },
         )
-        if (captured) {
-          void trackEvent(
-            'capture.stored',
-            {
-              plugin: 'mastracode',
-              surface: 'mastracode',
-              fields: { items_stored: 1, kinds: 'turn' },
-            },
-            config,
-          )
-        }
       }
 
       return messages ?? []

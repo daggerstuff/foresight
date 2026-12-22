@@ -7,15 +7,24 @@ import re
 import sys
 
 
+def _clean_value(value: str) -> str:
+    """Reject newlines so a value cannot inject extra dotenv assignments."""
+    if any(ch in value for ch in ("\n", "\r", "\x00")):
+        sys.exit("credentials values must be single-line (no newline characters)")
+    return value
+
+
 def write_credentials() -> None:
     p = pathlib.Path(os.environ["CREDS_FILE"])
     updates = {}
     if os.environ.get("API_KEY"):
-        updates["FORESIGHT_API_KEY"] = os.environ["API_KEY"]
+        updates["FORESIGHT_API_KEY"] = _clean_value(os.environ["API_KEY"])
     if os.environ.get("IDENTITY"):
-        updates["FORESIGHT_IDENTITY"] = os.environ["IDENTITY"]
+        updates["FORESIGHT_IDENTITY"] = _clean_value(os.environ["IDENTITY"])
+    if os.environ.get("USER_ID"):
+        updates["FORESIGHT_USER_ID"] = _clean_value(os.environ["USER_ID"])
     if os.environ.get("MCP_URL"):
-        updates["FORESIGHT_MCP_URL"] = os.environ["MCP_URL"]
+        updates["FORESIGHT_MCP_URL"] = _clean_value(os.environ["MCP_URL"])
 
     lines = []
     seen = set()

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,7 @@ def _cmd_status(_args: argparse.Namespace) -> None:
         client.track_event("plugin.health", fields={"ok": True})
     else:
         sys.stdout.write(f" FAILED ✗\n  Error: {health.get('error')}\n")
+        client.track_event("plugin.health", fields={"ok": False})
         return
 
     # Fetch recent memories
@@ -321,6 +323,62 @@ def _cmd_test(_args: argparse.Namespace) -> None:
     sys.stdout.write("\n✓ All tests passed! Foresight is fully operational and hands-off.\n\n")
 
 
+_CACHE_TTL_SECONDS = 72 * 3600
+
+
+def _filter_fresh_cache_lines(raw_lines: list[str], now: float) -> list[str]:
+    """Return cache lines still within the documented 72h TTL."""
+    fresh: list[str] = []
+    for line in raw_lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        try:
+            ts = float(entry.get("ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if ts and now - ts > _CACHE_TTL_SECONDS:
+            continue
+        fresh.append(line)
+    return fresh
+
+
+def _send_cache_entry(client: Any, line: str) -> bool:
+    """Deliver one cache entry; returns True when the server accepted it."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return False
+    session = str(entry.get("session_id") or "foresight-session")
+    text = str(entry.get("text") or "").strip()
+    kind = str(entry.get("kind") or "")
+    if not text:
+        return False
+    try:
+        if kind in ("precompact", "stop", "session-end", "postcompact"):
+            client.request(
+                "POST",
+                "/session/transcript",
+                body={
+                    "session_id": session,
+                    "messages": [{"role": "assistant", "content": text[:12000]}],
+                },
+                timeout=30.0,
+            )
+        else:
+            client.request(
+                "POST",
+                "/ui/api/capture",
+                body={"text": text[:12000], "session_id": session},
+                timeout=5.0,
+            )
+        return True
+    except Exception as exc:
+        sys.stderr.write(f"  Failed to flush entry: {exc}\n")
+        return False
+
+
 def _cmd_flush(_args: argparse.Namespace) -> None:
     """Flush the shared local hook cache (``~/.cache/foresight/hook-cache.jsonl``) to Foresight."""
     client = _get_client()
@@ -329,45 +387,17 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
     if not cache_path.exists():
         sys.stdout.write("\n  Local hook cache is empty — nothing to flush.\n\n")
         return
-    lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    raw_lines = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = _filter_fresh_cache_lines(raw_lines, time.time())
     delivered = 0
     undelivered: list[str] = []
     for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        session = str(entry.get("session_id") or "foresight-session")
-        text = str(entry.get("text") or "").strip()
-        kind = str(entry.get("kind") or "")
-        if not text:
-            continue
-        try:
-            if kind in ("precompact", "stop", "session-end", "postcompact"):
-                client.request(
-                    "POST",
-                    "/session/transcript",
-                    body={
-                        "session_id": session,
-                        "messages": [{"role": "assistant", "content": text[:12000]}],
-                    },
-                    timeout=30.0,
-                )
-            else:
-                client.request(
-                    "POST",
-                    "/ui/api/capture",
-                    body={"text": text[:12000], "session_id": session},
-                    timeout=5.0,
-                )
+        if _send_cache_entry(client, line):
             delivered += 1
-        except Exception as exc:
-            sys.stderr.write(f"  Failed to flush entry: {exc}\n")
+        else:
             undelivered.append(line)
     if delivered:
         client.track_event("capture.stored", fields={"items_stored": delivered, "kinds": "cache-flush"})
-    # Re-read the file to preserve entries another hook appended while this
-    # flush was in flight, then keep undelivered originals plus those new lines.
     original = set(lines)
     try:
         current = [line for line in cache_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -376,7 +406,9 @@ def _cmd_flush(_args: argparse.Namespace) -> None:
     concurrent = [line for line in current if line not in original]
     remaining = undelivered + concurrent
     if remaining:
-        cache_path.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+        os.replace(tmp, cache_path)
     else:
         cache_path.unlink(missing_ok=True)
     sys.stdout.write(f"\n  Flushed {delivered}/{len(lines)} cached capture(s) to {client.base_url}.\n\n")

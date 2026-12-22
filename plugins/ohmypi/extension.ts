@@ -168,13 +168,57 @@ interface OmpPluginApi {
     handler: (
       _event: unknown,
       ctx: OmpContext,
-    ) => Promise<{ systemPrompt?: string } | void> | { systemPrompt?: string } | void,
+    ) => Promise<{ systemPrompt?: string[] } | void> | { systemPrompt?: string[] } | void,
   ): void
   on(
     event: 'agent_end',
     handler: (event: OmpAgentEndEvent, ctx: OmpContext) => Promise<void> | void,
   ): void
   on(event: string, handler: (...args: unknown[]) => Promise<void> | void): void
+}
+
+function parseSseOrJson<T>(body: string): T | null {
+  if (!body) return null
+  try {
+    return JSON.parse(body) as T
+  } catch {
+    // Fall through to SSE framing
+  }
+  let data: string[] = []
+  const frames: string[] = []
+  const flush = () => {
+    if (data.length) {
+      frames.push(data.join(String.fromCharCode(10)))
+      data = []
+    }
+  }
+  for (const rawLine of body.split(String.fromCharCode(10))) {
+    const line = rawLine.replace(/\r$/, '')
+    if (!line) {
+      flush()
+      continue
+    }
+    if (line.startsWith(':')) continue
+    if (line.startsWith('data:')) {
+      const value = line.slice('data:'.length)
+      data.push(value.startsWith(' ') ? value.slice(1) : value)
+    }
+  }
+  flush()
+  let fallback: T | null = null
+  for (const frame of frames) {
+    try {
+      const parsed = JSON.parse(frame) as T
+      if (parsed && typeof parsed === 'object') {
+        const rec = parsed as Record<string, unknown>
+        if ('result' in rec || 'error' in rec) return parsed
+        if (fallback === null) fallback = parsed
+      }
+    } catch {
+      // ignore malformed frame
+    }
+  }
+  return fallback
 }
 
 async function postJson<T = unknown>(
@@ -197,7 +241,7 @@ async function postJson<T = unknown>(
     if (!response.ok) {
       return null
     }
-    return (await response.json()) as T
+    return parseSseOrJson<T>(await response.text())
   } catch {
     return null
   }
@@ -255,20 +299,23 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
   pi.on('before_agent_start', async (event: unknown, ctx: OmpContext) => {
     const started = Date.now()
     try {
+      const promptFromEvent =
+        event && typeof event === 'object'
+          ? String(
+              (event as { prompt?: unknown }).prompt ??
+                (event as { userPrompt?: unknown }).userPrompt ??
+                '',
+            )
+          : ''
+      const query =
+        promptFromEvent.trim() || 'active session goals and user preferences'
       const res = await postJson<InjectResponse>(
         restUrl(creds.baseUrl, '/ui/api/inject'),
-        { text: 'active session goals and user preferences' },
+        { text: scrubSecrets(query) },
         creds,
       )
       if (res?.formatted) {
         const block = `${RECALL_BLOCK_START}\n${res.formatted}\n${RECALL_BLOCK_END}`
-        if (ctx) {
-          if (typeof ctx.injectContext === 'function') {
-            ctx.injectContext(block)
-          } else if (typeof ctx.appendSystemPrompt === 'function') {
-            ctx.appendSystemPrompt(block)
-          }
-        }
         void trackEvent(
           creds,
           'recall.injected',
@@ -283,11 +330,14 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
         )
         const hostPrompt =
           event && typeof event === 'object' && 'systemPrompt' in event
-            ? String((event as { systemPrompt?: unknown }).systemPrompt ?? '')
-            : ''
-        return {
-          systemPrompt: hostPrompt ? `${hostPrompt}\n\n${block}` : block,
-        }
+            ? (event as { systemPrompt?: unknown }).systemPrompt
+            : undefined
+        const existing = Array.isArray(hostPrompt)
+          ? hostPrompt.map((part) => String(part))
+          : typeof hostPrompt === 'string' && hostPrompt
+            ? [hostPrompt]
+            : []
+        return { systemPrompt: [...existing, block] }
       }
       void trackEvent(creds, 'recall.empty', undefined, Date.now() - started)
     } catch {
@@ -347,7 +397,15 @@ export default function foresightOmpPlugin(pi: OmpPluginApi) {
             'Mcp-Name': 'process_session_transcript',
           },
         )
-        if (ok !== null) {
+        const okRecord = ok as Record<string, unknown> | null
+        const failed =
+          okRecord !== null &&
+          typeof okRecord === 'object' &&
+          ('error' in okRecord ||
+            (typeof okRecord.result === 'object' &&
+              okRecord.result !== null &&
+              (okRecord.result as { isError?: unknown }).isError === true))
+        if (ok !== null && !failed) {
           void trackEvent(creds, 'capture.stored', {
             items_stored: 1,
             kinds: 'session-end',

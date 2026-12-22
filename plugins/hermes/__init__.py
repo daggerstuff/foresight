@@ -177,6 +177,13 @@ _LOCAL_SECRET_PATTERNS = [
     re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[0-9a-zA-Z-]{10,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+\b"),
+    re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis|amqp|mssql):\/\/[^\s:@]+:[^\s:@]+@[^\s\/]+"),
+    re.compile(
+        r"(?i)\baws_secret_access_key[\"']?\s*[:=]\s*"
+        r"(?:[\"'][A-Za-z0-9/+=]{40}[\"']|[A-Za-z0-9/+=]{40})"
+    ),
     re.compile(r"\bBearer\s+[A-Za-z0-9_\-.]{20,}\b"),
     re.compile(
         r"(?i)(?<![A-Za-z0-9])(?:api_key|apikey|client_secret|auth_token|password|passwd|pwd|token|secret)"
@@ -476,9 +483,15 @@ def _parse_inject_payload(out: Any) -> tuple[str, list[Any], float, int]:
     raw_memories = out.get("memories")
     if isinstance(raw_memories, list):
         memories = raw_memories
-    top_score = float(out.get("top_score") or 0.0)
+    try:
+        top_score = float(out.get("top_score") or 0.0)
+    except (TypeError, ValueError):
+        top_score = 0.0
     if not top_score and memories and isinstance(memories[0], dict):
-        top_score = float(memories[0].get("combined_score") or 0.0)
+        try:
+            top_score = float(memories[0].get("combined_score") or 0.0)
+        except (TypeError, ValueError):
+            top_score = 0.0
     if _sdk is not None:
         with suppress(Exception):
             blocks = _sdk.count_blocks(out)
@@ -1050,7 +1063,7 @@ class ForesightMemoryProvider(MemoryProvider):
         try:
             started = time.perf_counter()
             result = self._dispatch(tool_name, args)
-            self._client.track_event(
+            self._track_event_async(
                 "tool.called",
                 latency_ms=round((time.perf_counter() - started) * 1000, 1),
                 fields={"tool": tool_name},

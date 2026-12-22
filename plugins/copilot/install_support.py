@@ -8,15 +8,24 @@ import re
 import sys
 
 
+def _clean_value(value: str) -> str:
+    """Reject newlines so a value cannot inject extra dotenv assignments."""
+    if any(ch in value for ch in ("\n", "\r", "\x00")):
+        sys.exit("credentials values must be single-line (no newline characters)")
+    return value
+
+
 def write_credentials() -> None:
     p = pathlib.Path(os.environ["CREDS_FILE"])
     updates = {}
     if os.environ.get("API_KEY"):
-        updates["FORESIGHT_API_KEY"] = os.environ["API_KEY"]
+        updates["FORESIGHT_API_KEY"] = _clean_value(os.environ["API_KEY"])
     if os.environ.get("IDENTITY"):
-        updates["FORESIGHT_IDENTITY"] = os.environ["IDENTITY"]
+        updates["FORESIGHT_IDENTITY"] = _clean_value(os.environ["IDENTITY"])
+    if os.environ.get("USER_ID"):
+        updates["FORESIGHT_USER_ID"] = _clean_value(os.environ["USER_ID"])
     if os.environ.get("MCP_URL"):
-        updates["FORESIGHT_MCP_URL"] = os.environ["MCP_URL"]
+        updates["FORESIGHT_MCP_URL"] = _clean_value(os.environ["MCP_URL"])
 
     lines = []
     seen = set()
@@ -38,12 +47,17 @@ def write_credentials() -> None:
 def _ps_path(path: str) -> str:
     """Native Windows path for a PowerShell entry, escaped for a double-quoted string.
 
-    On POSIX the path is left as-is; on Windows (or when a ``cygpath``-style
-    drive path is available) backslashes are doubled for JSON and quotes are
-    escaped for PowerShell.
+    On POSIX the path is left as-is; on Windows backslashes are native and
+    quotes are escaped for PowerShell. ``$`` and backticks are escaped so the
+    path cannot expand variables.
     """
     native = path.replace("/", "\\") if os.name == "nt" else path
-    return native.replace('"', '`"')
+    return native.replace("`", "``").replace('"', '`"').replace("$", "`$")
+
+
+def _bash_path(path: str) -> str:
+    """Quote a path for a double-quoted bash command (no expansion/injection)."""
+    return path.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
 
 
 def render_hooks() -> None:
@@ -55,7 +69,7 @@ def render_hooks() -> None:
     # handled by json.dumps rather than string replacement on encoded output.
     rendered_text = json.dumps(fragment, indent=2)
     rendered_text = rendered_text.replace("@@HOOK_PATH_PS@@", json.dumps(hook_ps)[1:-1]).replace(
-        "@@HOOK_PATH@@", json.dumps(hook_dest)[1:-1]
+        "@@HOOK_PATH@@", json.dumps(_bash_path(hook_dest))[1:-1]
     )
     out = pathlib.Path(os.environ["HOOK_JSON"])
     out.parent.mkdir(parents=True, exist_ok=True)

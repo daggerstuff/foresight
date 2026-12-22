@@ -26,10 +26,10 @@
     "capabilities": [
       "context.inject",
       "capture.transcript",
-      "capture.in-flight",
       "memory.store",
       "status.health",
-      "telemetry.gating"
+      "telemetry.gating",
+      "context-blocks"
     ]
   },
   "artifacts": [

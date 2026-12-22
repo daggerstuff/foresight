@@ -28,9 +28,9 @@ Env overrides: `FORESIGHT_MCP_URL`, `FORESIGHT_API_KEY`, `FORESIGHT_IDENTITY`,
   `[FORESIGHT CONTINUITY CONTEXT]` block is appended to the system prompt.
 - Capture: completed assistant turns are scrubbed and distilled via
   `process_session_transcript` in the background.
-- Markers: telemetry events (`recall.injected`, `recall.empty`,
-  `capture.stored`) are recorded via `/ui/api/telemetry/event`; user-facing
-  marker lines follow `plugins/telemetry/README.md`.
+- Telemetry: events (`recall.injected`, `recall.empty`, `capture.stored`) are
+  recorded via `/ui/api/telemetry/event`. The plugin appends the continuity
+  block to the system prompt and has no status/doctor surface.
 - Fail-safe: server errors/outages never break the session; recall retries
   back off for 15s.
 

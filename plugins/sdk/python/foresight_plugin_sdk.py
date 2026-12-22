@@ -550,8 +550,11 @@ def scrub_messages(messages: Any) -> list[Any]:
         elif isinstance(content, list):
             parts = []
             for part in content:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    parts.append({**part, "text": scrub_secrets(part["text"])})
+                if isinstance(part, dict):
+                    scrubbed = {
+                        key: scrub_secrets(value) if isinstance(value, str) else value for key, value in part.items()
+                    }
+                    parts.append(scrubbed)
                 else:
                     parts.append(part)
             cleaned.append({**message, "content": parts})
@@ -663,6 +666,39 @@ def cache_dir(env: Mapping[str, str] | None = None) -> str:
     return os.path.join(environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "foresight")
 
 
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows: advisory flock is unavailable
+    _fcntl = None
+
+
+class _CacheLock:
+    """Exclusive advisory lock held for the duration of a cache read/modify/write."""
+
+    def __init__(self, cache_path: str) -> None:
+        self._lock_path = f"{cache_path}.lock"
+        self._handle: Any = None
+
+    def __enter__(self) -> _CacheLock:
+        parent = os.path.dirname(self._lock_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._handle = open(self._lock_path, "a+", encoding="utf-8")
+        if _fcntl is not None:
+            with suppress(Exception):
+                _fcntl.flock(self._handle.fileno(), _fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._handle is None:
+            return
+        if _fcntl is not None:
+            with suppress(Exception):
+                _fcntl.flock(self._handle.fileno(), _fcntl.LOCK_UN)
+        with suppress(Exception):
+            self._handle.close()
+
+
 def cache_append(
     entry: dict[str, Any],
     *,
@@ -672,7 +708,20 @@ def cache_append(
 ) -> None:
     """Append an entry to the local ephemeral cache (JSONL), pruning TTL/size."""
     cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    with _CacheLock(cache_path):
+        _cache_append_locked(entry, cache_path, ttl_hours=ttl_hours, max_bytes=max_bytes)
+
+
+def _cache_append_locked(
+    entry: dict[str, Any],
+    cache_path: str,
+    *,
+    ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    max_bytes: int = DEFAULT_CACHE_MAX_BYTES,
+) -> None:
+    parent = os.path.dirname(cache_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     now = time.time()
     entries: list[dict[str, Any]] = []
     if os.path.exists(cache_path):
@@ -744,11 +793,12 @@ def cache_pop(
 ) -> list[dict[str, Any]]:
     """Read the full cache (all unexpired entries) and clear the file."""
     cache_path = path or os.path.join(cache_dir(), "hook-cache.jsonl")
-    entries = cache_recent(sys.maxsize, path=cache_path, ttl_hours=ttl_hours)
-    with suppress(OSError):
-        if os.path.exists(cache_path):
-            os.remove(cache_path)
-    return entries
+    with _CacheLock(cache_path):
+        entries = cache_recent(sys.maxsize, path=cache_path, ttl_hours=ttl_hours)
+        with suppress(OSError):
+            if os.path.exists(cache_path):
+                os.remove(cache_path)
+        return entries
 
 
 # -- Benefit markers & gating --------------------------------------------------
@@ -947,11 +997,11 @@ class ForesightClient:
         try:
             _, data = self.post("/ui/api/inject", payload, timeout=timeout)
         except ForesightError:
-            fallback = self.call_tool(
-                "inject_context",
-                {"conversation_text": text, "max_memories": max_memories},
-                timeout=timeout,
-            )
+            arguments: dict[str, Any] = {"conversation_text": text, "max_memories": max_memories}
+            lane = self.credentials.user_id or self.credentials.lane
+            if lane:
+                arguments["user_id"] = lane
+            fallback = self.call_tool("inject_context", arguments, timeout=timeout)
             if not fallback or not fallback.strip():
                 return None
             return {
@@ -1063,22 +1113,25 @@ class ForesightClient:
             else:
                 undelivered.append(entry)
         # Re-read the file and keep only entries that arrived while we were
-        # delivering, plus our undelivered leftovers. Rewriting in place (rather
-        # than unlinking first) means a concurrent append is never lost.
-        current = cache_recent(sys.maxsize, path=cache_path)
-        seen = {json.dumps(entry, sort_keys=True, ensure_ascii=False) for entry in entries}
-        concurrent = [entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen]
-        remaining = undelivered + concurrent
-        if remaining:
-            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            with open(cache_path, "w", encoding="utf-8") as handle:
-                for entry in remaining:
-                    handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            with suppress(OSError):
-                os.chmod(cache_path, 0o600)
-        else:
-            with suppress(OSError):
-                os.remove(cache_path)
+        # delivering, plus our undelivered leftovers. Hold the cache lock so a
+        # writer cannot append between this read and the rewrite.
+        with _CacheLock(cache_path):
+            current = cache_recent(sys.maxsize, path=cache_path)
+            seen = {json.dumps(entry, sort_keys=True, ensure_ascii=False) for entry in entries}
+            concurrent = [
+                entry for entry in current if json.dumps(entry, sort_keys=True, ensure_ascii=False) not in seen
+            ]
+            remaining = undelivered + concurrent
+            if remaining:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                with open(cache_path, "w", encoding="utf-8") as handle:
+                    for entry in remaining:
+                        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                with suppress(OSError):
+                    os.chmod(cache_path, 0o600)
+            else:
+                with suppress(OSError):
+                    os.remove(cache_path)
         return delivered
 
     def call_tool(self, name: str, arguments: dict[str, Any], timeout: float | None = None) -> str | None:

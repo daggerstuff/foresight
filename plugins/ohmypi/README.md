@@ -22,7 +22,7 @@ Env overrides: `FORESIGHT_MCP_URL`, `FORESIGHT_API_KEY`, `FORESIGHT_IDENTITY`,
 
 ## Behavior
 
-- `agent_start`: calls `/ui/api/inject` and injects the
+- `before_agent_start`: calls `/ui/api/inject` and injects the
   `[FORESIGHT CONTINUITY CONTEXT]` block through `ctx.injectContext` (or
   `ctx.appendSystemPrompt`).
 - `agent_end`: scrubs and sends the last messages to `process_session_transcript`

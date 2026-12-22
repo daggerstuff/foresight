@@ -20,9 +20,16 @@ set -euo pipefail
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 _foresight_base() {
+  # Normalize to a REST base, keeping any query string: strip a terminal
+  # /mcp from the path, never from the query (https://h/mcp?x=1 -> https://h?x=1).
   local url="${1%/}"
-  case "$url" in */mcp) url="${url%/mcp}" ;; esac
-  printf '%s' "$url"
+  local query="" path="$url"
+  case "$url" in
+    *\?*) path="${url%%\?*}"; query="?${url#*\?}" ;;
+  esac
+  path="${path%/}"
+  case "$path" in */mcp) path="${path%/mcp}" ;; esac
+  printf '%s%s' "$path" "$query"
 }
 FORESIGHT_URL="$(_foresight_base "${FORESIGHT_MCP_URL:-http://127.0.0.1:8764}")"
 MCP_URL="${FORESIGHT_URL}/mcp"
@@ -30,13 +37,15 @@ HEALTH_URL="${FORESIGHT_URL}/health"
 
 DRY_RUN=0
 UNINSTALL=0
+URL_EXPLICIT=0
 API_KEY="${FORESIGHT_API_KEY:-}"
 # Only persist an identity the user explicitly supplied; defaulting to $USER
 # would overwrite a lane another plugin already wrote to credentials.env.
 IDENTITY=""
-if [ -n "${FORESIGHT_IDENTITY:-}" ] || [ -n "${FORESIGHT_USER_ID:-}" ]; then
-  IDENTITY="${FORESIGHT_IDENTITY:-${FORESIGHT_USER_ID}}" 
+if [ -n "${FORESIGHT_IDENTITY:-}" ]; then
+  IDENTITY="${FORESIGHT_IDENTITY}"
 fi
+USER_ID="${FORESIGHT_USER_ID:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -49,8 +58,9 @@ while [ $# -gt 0 ]; do
     --url)
       shift
       [ $# -gt 0 ] || { echo "--url requires a value" >&2; exit 2; }
+      URL_EXPLICIT=1
       FORESIGHT_URL="$(_foresight_base "$1")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
-    --url=*)       FORESIGHT_URL="$(_foresight_base "${1#--url=}")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
+    --url=*)       URL_EXPLICIT=1; FORESIGHT_URL="$(_foresight_base "${1#--url=}")"; MCP_URL="${FORESIGHT_URL}/mcp"; HEALTH_URL="${FORESIGHT_URL}/health" ;;
     -h|--help)
       sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -93,9 +103,12 @@ CREDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/foresight"
 CREDS_FILE="$CREDS_DIR/credentials.env"
 # Persist the selected endpoint whenever it differs from the default, so the
 # installed runtime honors --url even when FORESIGHT_MCP_URL is not exported.
-# Always write FORESIGHT_MCP_URL: a non-default --url is persisted, and the
-# default clears any stale endpoint left by an earlier --url install.
-PERSIST_URL="$MCP_URL"
+# Only persist FORESIGHT_MCP_URL when --url was passed explicitly, so a plain
+# install never overwrites a shared endpoint another plugin already wrote.
+PERSIST_URL=""
+if [ "$URL_EXPLICIT" -eq 1 ]; then
+  PERSIST_URL="$MCP_URL"
+fi
 if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "$PERSIST_URL" ]; }; then
   if [ "$DRY_RUN" -eq 1 ]; then
     printf "  [dry-run] write %s (FORESIGHT_API_KEY, FORESIGHT_IDENTITY, FORESIGHT_MCP_URL)\n" "$CREDS_FILE"
@@ -103,7 +116,7 @@ if [ "$UNINSTALL" -eq 0 ] && { [ -n "$API_KEY" ] || [ -n "$IDENTITY" ] || [ -n "
     mkdir -p "$CREDS_DIR"
     touch "$CREDS_FILE"
     chmod 600 "$CREDS_FILE"
-    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" MCP_URL="$PERSIST_URL" \
+    CREDS_FILE="$CREDS_FILE" API_KEY="$API_KEY" IDENTITY="$IDENTITY" USER_ID="$USER_ID" MCP_URL="$PERSIST_URL" \
       python3 "$PLUGIN_DIR/install_support.py" credentials
     _ok "Wrote credentials to $CREDS_FILE"
   fi

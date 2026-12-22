@@ -8528,6 +8528,7 @@ def query_memories_temporal(
             filters=TemporalFilters(
                 category=options.category,
                 min_importance=0.1,
+                limit=options.limit,
                 agent_id=options.agent_id,
                 project=options.project,
             ),

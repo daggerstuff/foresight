@@ -26,7 +26,8 @@
       "context.inject",
       "capture.transcript",
       "status.health",
-      "telemetry.gating"
+      "telemetry.gating",
+      "status.doctor"
     ]
   },
   "artifacts": [
@@ -63,7 +64,8 @@
       "FORESIGHT_API_KEY",
       "FORESIGHT_IDENTITY",
       "FORESIGHT_USER_ID",
-      "FORESIGHT_MCP_URL"
+      "FORESIGHT_MCP_URL",
+      "FORESIGHT_URL"
     ]
   },
   "install": {

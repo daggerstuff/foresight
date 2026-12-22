@@ -108,14 +108,14 @@ Status: ✅ native plugin · 🔌 MCP/REST wiring only · 📋 planned (P-FOR-58
 | `claude-desktop` | ✅ stdio/http | — | — | — | — | — | same plugin, `--desktop` |
 | `hermes` | — | ✅ REST | — | ✅ provider | ✅ `recall_status` + `doctor`/`flush` | ✅ sync_turn/pre_compress/session_end | `plugins/hermes` |
 | `mastracode` | ✅ `/mcp` tools/call | ✅ REST | — | ✅ TS plugin | 📋 | ✅ processOutputResult | `plugins/mastracode` |
-| `opencode` | ✅ | ✅ autoinject | — | ✅ JS plugin | ✅ telemetry events | ✅ turn capture | `plugins/opencode` |
+| `opencode` | ✅ | ✅ autoinject | — | ✅ JS plugin | — | ✅ turn capture | `plugins/opencode` |
 | `copilot` | — | ✅ hooks | — | — | ✅ `status`/`doctor` | ✅ sessionEnd | `plugins/copilot` |
-| `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` (gemini-cli) + rules/skills (antigravity) | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompress | `plugins/gemini` |
+| `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` (gemini-cli) + rules/skills (antigravity) | — | ✅ `status`/`doctor` | ✅ gemini-cli SessionEnd/PreCompress; antigravity Stop | `plugins/gemini` |
 | `codex` | ✅ `config.toml` | ✅ hooks + `flush` | ✅ `AGENTS.md` + skill | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompact | `plugins/codex` |
 | `omo` | 📋 | 📋 | 📋 | 📋 | 📋 | 📋 | FOR-76 |
 | `deepseek-harness` | 📋 | 📋 | 📋 | 📋 dsh-market | 📋 | 📋 | FOR-77 (pairs with FOR-29) |
 | `pi` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-78 |
-| `ohmypi` | ✅ | ✅ | — | ✅ TS extension | ✅ telemetry events | ✅ agent_end | `plugins/ohmypi` |
+| `ohmypi` | ✅ | ✅ | — | ✅ TS extension | — | ✅ agent_end | `plugins/ohmypi` |
 | `devin` | 📋 | 📋 | 📋 skills | 📋 | — | 📋 | FOR-81 |
 | `cursor` | 📋 | 📋 | 📋 rules | 📋 | — | 📋 | FOR-82 |
 | `goose` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-83 |

@@ -321,10 +321,14 @@ try {
   mod = await import(url)
 } catch (err) {
   const message = String(err)
-  // A missing host peer dependency or unbuilt sibling import means the
-  // artifact cannot run in this checkout (SKIP); any other import error is a
-  // broken artifact (FAIL).
-  const unresolved = message.includes('ERR_MODULE_NOT_FOUND')
+  // Missing host peer dependency (e.g. 'mastracode') or an unbuilt sibling
+  // `.js` re-export means the artifact cannot run in this checkout (SKIP).
+  // Any other import failure is a broken artifact (FAIL).
+  const missing = /Cannot find (?:package|module) '([^']+)'/.exec(message)
+  const specifier = missing ? missing[1] : ''
+  const unbuiltSibling = specifier.endsWith('.js') && specifier.includes('/plugins/')
+  const barePackage = Boolean(specifier) && !specifier.startsWith('.') && !specifier.startsWith('/')
+  const unresolved = message.includes('ERR_MODULE_NOT_FOUND') && (barePackage || unbuiltSibling)
   console.log(JSON.stringify({ ok: false, skip: unresolved, reason: message }))
   process.exit(0)
 }
@@ -344,8 +348,10 @@ if (looksLikeOmp) {
       {},
       { sessionId: 'probe', injectContext(t) { result = t } },
     )
-    if (!result && returned && typeof returned.systemPrompt === 'string') {
-      result = returned.systemPrompt
+    if (!result && returned && returned.systemPrompt) {
+      result = Array.isArray(returned.systemPrompt)
+        ? returned.systemPrompt.join(String.fromCharCode(10))
+        : String(returned.systemPrompt)
     }
   }
 } else {

@@ -28,7 +28,7 @@ see FOR-90 (unified installer/distribution).
 | `parseSSEResult` | JSON or `data:`-framed JSON-RPC result extraction |
 | `mcpCall` | MCP `tools/call` → joined text content or `null` |
 | `fetchInjectContext` | `/ui/api/inject` REST first, MCP `inject_context` fallback |
-| `fetchRecall` | structured recall (`{formatted, topScore, memories, blocks, staticAndSafety, latencyMs}`) for markers/gating |
+| `fetchRecall` | structured recall (`{formatted, topScore, memories, blocks, staticAndSafety, gated, latencyMs}`) for markers/gating |
 | `scrubSecrets` / `messageText` | credential/token/PEM scrubbing (FOR-46) + payload text extraction |
 | `formatRecallMarker` / `formatCaptureMarker` / `formatGatedMarker` | one-line benefit markers (FOR-70) |
 | `gatingEnabled` / `gatingThreshold` / `shouldGate` | gated-recall decision helpers (FOR-1) |

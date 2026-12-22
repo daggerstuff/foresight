@@ -14,6 +14,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -43,9 +44,12 @@ function loadCredentials() {
     process.env.XDG_CONFIG_HOME || join(process.env.HOME || homedir(), '.config')
   let file = {}
   try {
-    file = parseEnvFile(
-      readFileSync(join(configHome, 'foresight', 'credentials.env'), 'utf8'),
-    )
+    const credPath = join(configHome, 'foresight', 'credentials.env')
+    // The file holds an API key: ignore it when other users can read it.
+    const mode = statSync(credPath).mode
+    if (process.platform === 'win32' || (mode & 0o077) === 0) {
+      file = parseEnvFile(readFileSync(credPath, 'utf8'))
+    }
   } catch {
     file = {}
   }
@@ -133,6 +137,7 @@ async function postJson(url, payload, creds, timeoutMs = 12000) {
       method: 'POST',
       headers: authHeaders(creds),
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return null
@@ -237,12 +242,11 @@ function stagePrompt(sessionId, prompt) {
   }
 }
 
-function drainStaged(sessionId) {
+function readStaged(sessionId) {
   const path = stagePath(sessionId)
   try {
     if (!existsSync(path)) return []
     const lines = readFileSync(path, 'utf8').split('\n').filter((line) => line.trim())
-    rmSync(path, { force: true })
     const messages = []
     for (const line of lines) {
       try {
@@ -258,6 +262,14 @@ function drainStaged(sessionId) {
   }
 }
 
+function clearStaged(sessionId) {
+  try {
+    rmSync(stagePath(sessionId), { force: true })
+  } catch {
+    // best-effort cleanup
+  }
+}
+
 async function main() {
   const action = (process.argv[2] || 'sessionstart').trim().toLowerCase()
   const creds = loadCredentials()
@@ -267,11 +279,17 @@ async function main() {
   const eventLower = eventName.toLowerCase()
 
   if (isStatus) {
+    if (action === 'doctor') {
+      process.stdout.write(`[FORESIGHT] plugin: copilot hook (base=${creds.baseUrl})\n`)
+      process.stdout.write(`[FORESIGHT] api_key: ${creds.apiKey ? 'set' : 'unset'} lane: ${creds.lane || 'default'}\n`)
+      process.stdout.write(`[FORESIGHT] staged: ${readStaged('copilot-session').length} pending\n`)
+    }
     try {
       const healthUrl = restUrl(creds.baseUrl, '/health')
       assertCredentialTransport(healthUrl, Boolean(creds.apiKey))
       const response = await fetch(healthUrl, {
         headers: authHeaders(creds),
+        redirect: 'error',
         signal: AbortSignal.timeout(5000),
       })
       if (!response.ok) {
@@ -305,7 +323,7 @@ async function main() {
     const sessionId =
       firstText(payload, 'sessionId', 'session_id') || 'copilot-session'
     const inline = Array.isArray(payload.messages) ? payload.messages : []
-    const staged = drainStaged(sessionId)
+    const staged = readStaged(sessionId)
     const rawMessages = inline.length > 0 ? inline : staged
     if (rawMessages.length > 0) {
       const cleaned = rawMessages.slice(-20).map((message) => ({
@@ -318,6 +336,7 @@ async function main() {
         creds,
       )
       if (ok !== null) {
+        if (staged.length > 0) clearStaged(sessionId)
         await trackEvent(creds, 'capture.stored', {
           items_stored: 1,
           kinds: 'session-end',
