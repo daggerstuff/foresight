@@ -324,14 +324,14 @@ def _cache_scope():
 
 
 def _cache_read_all():
-    """Read the whole cache without removing it."""
+    """Read the whole cache without removing it; returns None on a read error."""
     if not os.path.exists(CACHE_PATH):
         return []
     try:
         with open(CACHE_PATH, encoding="utf-8") as handle:
             lines = handle.readlines()
     except Exception:
-        return []
+        return None
     entries = []
     for line in lines:
         try:
@@ -371,6 +371,9 @@ def _send_cached_entry(entry):
 def _flush_inline():
     """Drain the cache without the SDK; returns items delivered."""
     entries = _cache_read_all()
+    if entries is None:
+        # A read error must not delete the offline cache.
+        return 0
     scope = _cache_scope()
     now = time.time()
     delivered = 0

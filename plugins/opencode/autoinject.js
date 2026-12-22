@@ -61,12 +61,11 @@ function loadCredentials() {
   const identity = pick('FORESIGHT_IDENTITY')
   const userId = pick('FORESIGHT_USER_ID')
   const lane = userId || (identity ? identity.split('@', 1)[0] : '')
+  // Environment endpoint aliases win over saved file values.
+  const envUrl = (process.env.FORESIGHT_MCP_URL ?? '').trim() || (process.env.FORESIGHT_URL ?? '').trim()
+  const fileUrl = (file.FORESIGHT_MCP_URL ?? '').trim() || (file.FORESIGHT_URL ?? '').trim()
   return {
-    baseUrl: (
-      pick('FORESIGHT_MCP_URL') ||
-      pick('FORESIGHT_URL') ||
-      DEFAULT_BASE_URL
-    ).replace(/\/mcp\/?$/, ''),
+    baseUrl: (envUrl || fileUrl || DEFAULT_BASE_URL).replace(/\/mcp\/?$/, ''),
     apiKey: pick('FORESIGHT_API_KEY'),
     lane,
   }
