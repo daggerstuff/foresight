@@ -1,0 +1,24 @@
+plugins/codex/hooks/foresight_hook.py
+  s_5f7aa124f48f64::t_f32e65688e61cd 705-707,729
+plugins/hermes/cli.py
+  s_5f7aa124f48f64::t_f32e65688e61cd 410,413-416
+plugins/opencode/install.sh
+  s_5f7aa124f48f64::t_f32e65688e61cd 160
+  s_5f7aa124f48f64::t_dd1a9ab4850655 82-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d1e2d57ee9dc35800d8814fab9e2038135f7424",
+  "prompts": {},
+  "sessions": {
+    "s_5f7aa124f48f64": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6580d8a5-a71f-4c92-864c-6b33d72b75bd",
+        "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
