@@ -2,7 +2,13 @@ import type { InputProcessor, OutputProcessor } from 'mastracode/plugin'
 
 import {
   autoCaptureTurn,
-  fetchInjectContext,
+  fetchRecall,
+  formatRecallBlock,
+  gatingEnabled,
+  gatingThreshold,
+  scrubSecrets,
+  shouldGate,
+  trackEvent,
   type ForesightClientConfig,
 } from './client.js'
 
@@ -150,17 +156,60 @@ export function createForesightProcessor(
         } as unknown as (typeof sysList)[number])
       }
 
-      // If query is new, fetch context
+      // If query is new, fetch context (structured recall: markers + gating + telemetry)
       if (userQuery && userQuery !== state.lastInjectedQuery) {
         try {
-          const contextText = await fetchInjectContext(userQuery, config)
-          if (contextText?.trim()) {
-            state.lastInjectedQuery = userQuery
-            state.lastInjectedAt = Date.now()
-            sysList.push({
-              role: 'system',
-              content: `[FORESIGHT CONTINUITY CONTEXT]\n${contextText.trim()}\n[/FORESIGHT CONTINUITY CONTEXT]`,
-            } as unknown as (typeof sysList)[number])
+          const started = Date.now()
+          const recall = await fetchRecall(scrubSecrets(userQuery), config)
+          const latencyMs = Date.now() - started
+          if (recall?.formatted) {
+            const gated = shouldGate(recall.topScore, {
+              enabled: gatingEnabled(),
+              threshold: gatingThreshold(),
+            })
+            if (gated) {
+              void trackEvent(
+                'recall.gated',
+                {
+                  plugin: 'mastracode',
+                  surface: 'mastracode',
+                  latencyMs,
+                  fields: {
+                    top_score: recall.topScore,
+                    threshold: gatingThreshold(),
+                  },
+                },
+                config,
+              )
+            } else {
+              state.lastInjectedQuery = userQuery
+              state.lastInjectedAt = Date.now()
+              sysList.push({
+                role: 'system',
+                content: formatRecallBlock(recall.formatted),
+              } as unknown as (typeof sysList)[number])
+              void trackEvent(
+                'recall.injected',
+                {
+                  plugin: 'mastracode',
+                  surface: 'mastracode',
+                  latencyMs,
+                  fields: {
+                    memories_injected: recall.memories.length,
+                    blocks_injected: recall.blocks,
+                    top_score: recall.topScore,
+                    gated: false,
+                  },
+                },
+                config,
+              )
+            }
+          } else {
+            void trackEvent(
+              'recall.empty',
+              { plugin: 'mastracode', surface: 'mastracode', latencyMs },
+              config,
+            )
           }
         } catch (_) {}
       }
@@ -219,6 +268,15 @@ export function createForesightProcessor(
 
       if (userText && assistantText) {
         void autoCaptureTurn(threadId, userText, assistantText, config)
+        void trackEvent(
+          'capture.stored',
+          {
+            plugin: 'mastracode',
+            surface: 'mastracode',
+            fields: { items_stored: 1, kinds: 'turn' },
+          },
+          config,
+        )
       }
 
       return messages ?? []
