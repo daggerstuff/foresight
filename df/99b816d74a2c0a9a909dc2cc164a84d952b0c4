@@ -1,0 +1,68 @@
+foresight/plugin_manifest.py
+  h_07d84030f79d30 104
+plugins/README.md
+  h_07d84030f79d30 115-116,121-122
+plugins/cursor/README.md
+  h_07d84030f79d30 1-43
+plugins/cursor/foresight.plugin.json
+  h_07d84030f79d30 1-71
+plugins/cursor/install.sh
+  h_07d84030f79d30 1-75
+plugins/cursor/install_support.py
+  h_07d84030f79d30 1-108
+plugins/cursor/mcp.json
+  h_07d84030f79d30 1-8
+plugins/cursor/rules/foresight.md
+  h_07d84030f79d30 1-20
+plugins/goose/README.md
+  h_07d84030f79d30 1-57
+plugins/goose/foresight.plugin.json
+  h_07d84030f79d30 1-85
+plugins/goose/hooks-agent/hooks/hooks.json
+  h_07d84030f79d30 1-37
+plugins/goose/hooks-agent/plugin.json
+  h_07d84030f79d30 1-6
+plugins/goose/hooks-agent/scripts/foresight_hook.py
+  h_07d84030f79d30 1-111
+plugins/goose/install.sh
+  h_07d84030f79d30 1-85
+plugins/goose/install_support.py
+  h_07d84030f79d30 1-245
+plugins/goose/yaml/foresight.yaml
+  h_07d84030f79d30 1-10
+plugins/manifest.schema.json
+  h_07d84030f79d30 20
+plugins/omo/README.md
+  h_07d84030f79d30 1-44
+plugins/omo/extensions/foresight-autoinject.ts
+  h_07d84030f79d30 1-372
+plugins/omo/foresight.plugin.json
+  h_07d84030f79d30 1-71
+plugins/omo/install.sh
+  h_07d84030f79d30 1-75
+plugins/omo/install_support.py
+  h_07d84030f79d30 1-108
+plugins/omo/mcp.json
+  h_07d84030f79d30 1-7
+plugins/smelt/README.md
+  h_07d84030f79d30 1-40
+plugins/smelt/foresight.plugin.json
+  h_07d84030f79d30 1-64
+plugins/smelt/install.sh
+  h_07d84030f79d30 1-85
+plugins/smelt/install_support.py
+  h_07d84030f79d30 1-88
+plugins/smelt/lua/foresight.lua
+  h_07d84030f79d30 1-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "df99b816d74a2c0a9a909dc2cc164a84d952b0c4",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
