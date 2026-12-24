@@ -1,0 +1,6 @@
+{
+  "name": "foresight",
+  "version": "0.1.0",
+  "description": "Persistent memory hooks for Goose via Foresight: in-flight prompt capture and session-end transcript capture.",
+  "license": "MIT"
+}

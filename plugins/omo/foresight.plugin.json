@@ -1,0 +1,71 @@
+{
+  "specVersion": 1,
+  "id": "omo",
+  "name": "Foresight for OMO",
+  "version": "1.0.0",
+  "description": "Persistent memory for OMO via the Foresight MCP server — registers the foresight MCP server in ~/.omo/agent/mcp.json and installs a senpi extension (~/.omo/agent/extensions/foresight-autoinject.ts) for auto-inject and turn capture.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["omo"],
+  "surfaces": ["mcp", "extension"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "memory.search",
+      "memory.store",
+      "status.health"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "config",
+      "path": "mcp.json",
+      "surface": "mcp",
+      "targets": ["omo"],
+      "description": "OMO agent MCP config template with the foresight server entry"
+    },
+    {
+      "type": "extension",
+      "path": "extensions/foresight-autoinject.ts",
+      "surface": "extension",
+      "targets": ["omo"],
+      "description": "OMO (senpi) extension: before_agent_start directives, context_with_system recall injection, agent_end capture"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for OMO"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "OMO plugin usage notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_MCP_URL", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the foresight MCP server from ~/.omo/agent/mcp.json. Leaves ~/.config/foresight/credentials.env in place (may be shared with other plugins)."
+  },
+  "keywords": ["memory", "mcp", "omo", "persistence"]
+}

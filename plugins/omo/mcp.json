@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "foresight": {
+      "url": "{MCP_URL}"
+    }
+  }
+}
