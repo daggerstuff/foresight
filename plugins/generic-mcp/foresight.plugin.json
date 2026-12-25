@@ -1,0 +1,77 @@
+{
+  "specVersion": 1,
+  "id": "generic-mcp",
+  "name": "Foresight for any MCP client (config generator)",
+  "version": "1.0.0",
+  "description": "Config generator for MCP-capable clients that do not ship a native Foresight plugin — emits a ready-to-paste Foresight MCP server snippet (streamable-HTTP) in json/toml/yaml form for ~/.cursor/mcp.json, ~/.codex/config.toml, ~/.config/goose/config.yaml, or a custom .mcp.json.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["generic-mcp"],
+  "surfaces": ["mcp"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http", "stdio", "sse"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "memory.search",
+      "memory.store",
+      "status.health"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "config",
+      "path": "templates/foresight.mcp.json",
+      "surface": "mcp",
+      "targets": ["generic-mcp"],
+      "description": "Streamable-HTTP mcpServers template (Claude Code / Cursor / custom .mcp.json)"
+    },
+    {
+      "type": "config",
+      "path": "templates/codex.toml",
+      "surface": "mcp",
+      "targets": ["generic-mcp"],
+      "description": "Codex config.toml [mcp_servers.foresight] block template"
+    },
+    {
+      "type": "config",
+      "path": "templates/goose.yaml",
+      "surface": "mcp",
+      "targets": ["generic-mcp"],
+      "description": "Goose config.yaml extensions streamable_http block template"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "Config generator CLI (--format json|toml|yaml, --url, --api-key, --out)"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Template-rendering helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "generic-mcp usage notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_MCP_URL", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "command": "bash install.sh --format json",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "notes": "Remove any snippet written via --out FILE. The generator never edits client configs by itself; it only writes the file you name with --out."
+  },
+  "keywords": ["memory", "mcp", "generic", "config", "generator", "persistence"]
+}

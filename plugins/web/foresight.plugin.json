@@ -1,0 +1,54 @@
+{
+  "specVersion": 1,
+  "id": "web",
+  "name": "Foresight Web Connector (REST/OAuth fallback)",
+  "version": "1.0.0",
+  "description": "Hosted REST/OAuth connector fallback for web-based clients (browser widgets, mobile web, Node scripts) that cannot run a native Foresight plugin. Ships a small dependency-free connector.js that calls the Foresight REST surface over Bearer auth (API key or OAuth token) plus the X-User-Id memory lane, and documents the hosted endpoint + OAuth flow.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["web"],
+  "surfaces": ["rest"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "capture.in-flight",
+      "memory.search",
+      "memory.store",
+      "status.health",
+      "telemetry.gating"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "source",
+      "path": "connector.js",
+      "surface": "rest",
+      "targets": ["web"],
+      "description": "Dependency-free REST connector (inject/capture/transcript/trackEvent) for web clients"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "Web connector usage + hosted OAuth flow notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_URL", "FORESIGHT_API_KEY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "notes": "Copy connector.js into your web app (or import it), construct a ForesightConnector with your hosted Foresight URL and a Bearer token (API key or OAuth access token). See README.md for the hosted endpoint and OAuth dynamic client registration."
+  },
+  "uninstall": {
+    "notes": "Remove connector.js from your app. The hosted Foresight endpoint itself stays untouched."
+  },
+  "keywords": ["memory", "rest", "oauth", "web", "connector", "persistence"]
+}

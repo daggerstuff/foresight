@@ -120,8 +120,8 @@ Status: ✅ native plugin · 🔌 MCP/REST wiring only · 📋 planned (P-FOR-58
 | `devin` | 📋 | 📋 | 📋 skills | 📋 | — | 📋 | FOR-81 |
 | `cursor` | ✅ `~/.cursor/mcp.json` | — | ✅ rules (`~/.cursor/rules/foresight.md`) | — | — | — | `plugins/cursor` |
 | `goose` | ✅ `~/.config/goose/config.yaml` (`streamable_http`) | ✅ hooks plugin (`~/.agents/plugins/foresight`) | ✅ `GOOSE_MOIM_MESSAGE_FILE` guardrails | — | — | ✅ UserPromptSubmit/SessionEnd/Stop | `plugins/goose` |
-| `generic-mcp` | 📋 | — | — | — | — | — | any MCP client; config generator FOR-84 |
-| `web` | — | 📋 hosted REST/OAuth | — | — | — | — | connector fallback; FOR-85 |
+| `generic-mcp` | ✅ | — | — | — | — | — | any MCP client; config generator `plugins/generic-mcp` |
+| `web` | — | ✅ hosted REST/OAuth | — | — | — | — | connector fallback `plugins/web` |
 
 ## Adding a plugin
 

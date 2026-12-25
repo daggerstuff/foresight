@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "foresight": {
+      "type": "http",
+      "url": "{MCP_URL}",
+      "headers": {HEADERS}
+    }
+  }
+}
