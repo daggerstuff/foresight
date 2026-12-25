@@ -1,0 +1,10 @@
+extensions:
+  foresight:
+    type: streamable_http
+    name: foresight
+    enabled: true
+    uri: "{MCP_URL}"
+    headers: {HEADERS}
+    env_keys: []
+    envs: {}
+    timeout: 300

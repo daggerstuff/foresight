@@ -112,15 +112,16 @@ Status: ✅ native plugin · 🔌 MCP/REST wiring only · 📋 planned (P-FOR-58
 | `copilot` | — | ✅ hooks | — | — | ✅ `status`/`doctor` | ✅ sessionEnd | `plugins/copilot` |
 | `gemini-cli` / `antigravity` | ✅ | ✅ hooks + `flush` | ✅ `GEMINI.md` (gemini-cli) + rules/skills (antigravity) | — | ✅ `status`/`doctor` | ✅ gemini-cli SessionEnd/PreCompress; antigravity Stop | `plugins/gemini` |
 | `codex` | ✅ `config.toml` | ✅ hooks + `flush` | ✅ `AGENTS.md` + skill | — | ✅ `status`/`doctor` | ✅ SessionEnd/PreCompact | `plugins/codex` |
-| `omo` | 📋 | 📋 | 📋 | 📋 | 📋 | 📋 | FOR-76 |
+| `omo` | ✅ `~/.omo/agent/mcp.json` | — | — | ✅ TS extension | — | ✅ agent_end | `plugins/omo` |
+| `smelt` | ✅ `init.lua` (`smelt.mcp.register`) | — | — | — | — | — | `plugins/smelt` |
 | `deepseek-harness` | 📋 | 📋 | 📋 | 📋 dsh-market | 📋 | 📋 | FOR-77 (pairs with FOR-29) |
 | `pi` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-78 |
 | `ohmypi` | ✅ | ✅ | — | ✅ TS extension | — | ✅ agent_end | `plugins/ohmypi` |
 | `devin` | 📋 | 📋 | 📋 skills | 📋 | — | 📋 | FOR-81 |
-| `cursor` | 📋 | 📋 | 📋 rules | 📋 | — | 📋 | FOR-82 |
-| `goose` | 📋 | 📋 | 📋 | 📋 | — | 📋 | FOR-83 |
-| `generic-mcp` | 📋 | — | — | — | — | — | any MCP client; config generator FOR-84 |
-| `web` | — | 📋 hosted REST/OAuth | — | — | — | — | connector fallback; FOR-85 |
+| `cursor` | ✅ `~/.cursor/mcp.json` | — | ✅ rules (`~/.cursor/rules/foresight.md`) | — | — | — | `plugins/cursor` |
+| `goose` | ✅ `~/.config/goose/config.yaml` (`streamable_http`) | ✅ hooks plugin (`~/.agents/plugins/foresight`) | ✅ `GOOSE_MOIM_MESSAGE_FILE` guardrails | — | — | ✅ UserPromptSubmit/SessionEnd/Stop | `plugins/goose` |
+| `generic-mcp` | ✅ | — | — | — | — | — | any MCP client; config generator `plugins/generic-mcp` |
+| `web` | — | ✅ hosted REST/OAuth | — | — | — | — | connector fallback `plugins/web` |
 
 ## Adding a plugin
 

@@ -1,0 +1,71 @@
+{
+  "specVersion": 1,
+  "id": "cursor",
+  "name": "Foresight for Cursor",
+  "version": "1.0.0",
+  "description": "Persistent memory for Cursor via the Foresight MCP server — registers the foresight MCP server in the global ~/.cursor/mcp.json and installs a global rules file (~/.cursor/rules/foresight.md) that directs the model to recall and capture memory.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["cursor"],
+  "surfaces": ["mcp", "rules"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "memory.search",
+      "memory.store",
+      "status.health"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "config",
+      "path": "mcp.json",
+      "surface": "mcp",
+      "targets": ["cursor"],
+      "description": "Global Cursor MCP config template with the foresight server entry"
+    },
+    {
+      "type": "rule",
+      "path": "rules/foresight.md",
+      "surface": "rules",
+      "targets": ["cursor"],
+      "description": "Global Cursor rule teaching the model to use the foresight MCP tools and capture memory in-flight"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for Cursor"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "Cursor plugin usage notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_MCP_URL", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the foresight MCP server from ~/.cursor/mcp.json. Leaves ~/.config/foresight/credentials.env in place (may be shared with other plugins)."
+  },
+  "keywords": ["memory", "mcp", "cursor", "persistence"]
+}

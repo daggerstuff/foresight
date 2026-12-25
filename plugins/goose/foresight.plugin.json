@@ -1,0 +1,85 @@
+{
+  "specVersion": 1,
+  "id": "goose",
+  "name": "Foresight for Goose",
+  "version": "1.0.0",
+  "description": "Persistent memory for Goose via the Foresight MCP server — registers a streamable_http extension in ~/.config/goose/config.yaml, installs a Hooks plugin for in-flight capture, and sets GOOSE_MOIM_MESSAGE_FILE for standing directives.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["goose"],
+  "surfaces": ["mcp", "hooks"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "memory.search",
+      "memory.store",
+      "status.health"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "config",
+      "path": "yaml/foresight.yaml",
+      "surface": "mcp",
+      "targets": ["goose"],
+      "description": "YAML template for the foresight streamable_http extension block"
+    },
+    {
+      "type": "hook",
+      "path": "hooks-agent/plugin.json",
+      "surface": "hooks",
+      "targets": ["goose"],
+      "description": "Goose Hooks plugin manifest (copied to ~/.agents/plugins/foresight/plugin.json)"
+    },
+    {
+      "type": "hook",
+      "path": "hooks-agent/hooks/hooks.json",
+      "surface": "hooks",
+      "targets": ["goose"],
+      "description": "Goose hook rules: UserPromptSubmit capture, SessionEnd/Stop transcript capture"
+    },
+    {
+      "type": "hook",
+      "path": "hooks-agent/scripts/foresight_hook.py",
+      "surface": "hooks",
+      "targets": ["goose"],
+      "description": "Goose hook implementation (uses the shared foresight_plugin_sdk.py)"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for Goose"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "Goose plugin usage notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_MCP_URL", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the foresight extension block from ~/.config/goose/config.yaml. Leaves ~/.config/foresight/credentials.env in place (may be shared with other plugins)."
+  },
+  "keywords": ["memory", "mcp", "goose", "persistence"]
+}

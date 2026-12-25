@@ -101,6 +101,7 @@ class AgentTarget(StrEnum):
     OPENCODE = "opencode"
     OHMYPI = "ohmypi"
     PI = "pi"
+    SMELT = "smelt"
     DEEPSEEK_HARNESS = "deepseek-harness"
     COPILOT = "copilot"
     GENERIC_MCP = "generic-mcp"

@@ -1,0 +1,4 @@
+[mcp_servers.foresight]
+url = "{MCP_URL}"
+startup_timeout_sec = 30.0
+{HTTP_HEADERS}

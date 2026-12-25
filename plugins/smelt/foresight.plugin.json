@@ -1,0 +1,64 @@
+{
+  "specVersion": 1,
+  "id": "smelt",
+  "name": "Foresight for Smelt",
+  "version": "1.0.0",
+  "description": "Persistent memory for Smelt via the Foresight MCP server — context injection and cross-session recall through a smelt.mcp.register block in ~/.config/smelt/init.lua.",
+  "author": {
+    "name": "daggerstuff"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/daggerstuff/foresight",
+  "repository": "https://github.com/daggerstuff/foresight",
+  "targets": ["smelt"],
+  "surfaces": ["mcp"],
+  "requires": {
+    "foresight": ">=0.19.0",
+    "transports": ["http"],
+    "capabilities": [
+      "context.inject",
+      "context-blocks",
+      "capture.transcript",
+      "memory.search",
+      "memory.store",
+      "status.health"
+    ]
+  },
+  "artifacts": [
+    {
+      "type": "config",
+      "path": "lua/foresight.lua",
+      "surface": "mcp",
+      "targets": ["smelt"],
+      "description": "Lua block registering the foresight MCP server via smelt.mcp.register"
+    },
+    {
+      "type": "cli",
+      "path": "install.sh",
+      "description": "One-shot installer/uninstaller for Smelt"
+    },
+    {
+      "type": "source",
+      "path": "install_support.py",
+      "description": "Config-writing helpers invoked by install.sh"
+    },
+    {
+      "type": "docs",
+      "path": "README.md",
+      "description": "Smelt plugin usage notes"
+    }
+  ],
+  "credentials": {
+    "envFile": "~/.config/foresight/credentials.env",
+    "keys": ["FORESIGHT_MCP_URL", "FORESIGHT_IDENTITY", "FORESIGHT_USER_ID"]
+  },
+  "install": {
+    "command": "bash install.sh",
+    "dryRunFlag": "--dry-run"
+  },
+  "uninstall": {
+    "command": "bash install.sh --uninstall",
+    "notes": "Removes the foresight smelt.mcp.register block from ~/.config/smelt/init.lua. Leaves ~/.config/foresight/credentials.env in place (may be shared with other plugins)."
+  },
+  "keywords": ["memory", "mcp", "smelt", "persistence"]
+}

@@ -30,4 +30,9 @@ overrides:
   'js-yaml@4': 4.3.2
   'browserslist@4': 4.29.0
   source-map-js: 1.2.2
+  # domutils: CVE-2026-145164 (memory exhaustion) and CVE-2026-145165
+  # (inefficient removal), fixed in 4.1.0; every css-select range admits
+  # the 4.x line's own css-what, so one copy serves the docs tree.
+  domutils: 4.1.2
+  css-what: 8.1.0
   tinypool: 2.1.2
