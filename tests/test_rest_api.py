@@ -11,6 +11,7 @@ become ``{"ok": true, "result": ...}``, and a "not found" error message maps to 
 from __future__ import annotations
 
 import json
+import os
 import re
 from http import HTTPStatus
 from typing import Any
@@ -52,6 +53,24 @@ def _memory_id_from_store(result: str) -> str:
 def client():
     with TestClient(mcp.http_app()) as test_client:
         yield test_client
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _enforce_auth_default():
+    """Pin the documented default (auth required) so shell/CI ambient overrides
+    (e.g. ``FORESIGHT_ALLOW_UNAUTHENTICATED``) cannot silently disable the
+    security-contract tests that follow. Individual tests opt back into
+    unauthenticated mode explicitly via ``monkeypatch``."""
+    overrides = ("FORESIGHT_REQUIRE_API_KEY", "FORESIGHT_ALLOW_UNAUTHENTICATED")
+    saved = {key: os.environ.get(key) for key in overrides}
+    for key in overrides:
+        os.environ.pop(key, None)
+    yield
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 @pytest.fixture
