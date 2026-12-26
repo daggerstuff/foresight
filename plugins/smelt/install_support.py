@@ -13,12 +13,11 @@ import sys
 
 MARKER_START = "-- >>> Foresight plugin (smelt) <<<"
 MARKER_END = "-- <<< Foresight plugin (smelt) >>>"
+MIN_ARGS = 2
 
 
 def config_path():
-    return os.environ.get(
-        "SMELT_CONFIG", os.path.expanduser("~/.config/smelt/init.lua")
-    )
+    return os.environ.get("SMELT_CONFIG", os.path.expanduser("~/.config/smelt/init.lua"))
 
 
 def template(mcp_url):
@@ -40,22 +39,22 @@ def do_install(mcp_url):
         with open(path, encoding="utf-8") as fh:
             content = fh.read()
     if already_present(content):
-        print(f"  · foresight already registered in {path} (skipping)")
+        sys.stdout.write(f"  · foresight already registered in {path} (skipping)\n")
         return
     with open(path, "a", encoding="utf-8") as fh:
         fh.write("\n" + template(mcp_url))
-    print(f"  ✓ Registered foresight MCP server in {path}")
+    sys.stdout.write(f"  ✓ Registered foresight MCP server in {path}\n")
 
 
 def do_uninstall():
     path = config_path()
     if not os.path.exists(path):
-        print(f"  · no smelt config at {path}")
+        sys.stdout.write(f"  · no smelt config at {path}\n")
         return
     with open(path, encoding="utf-8") as fh:
         content = fh.read()
     if MARKER_START not in content:
-        print(f"  · foresight plugin block not present in {path}")
+        sys.stdout.write(f"  · foresight plugin block not present in {path}\n")
         return
     start = content.index(MARKER_START)
     end = content.index(MARKER_END, start) + len(MARKER_END)
@@ -64,13 +63,12 @@ def do_uninstall():
         new = ""
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(new)
-    print(f"  ✓ Removed foresight block from {path}")
+    sys.stdout.write(f"  ✓ Removed foresight block from {path}\n")
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: install_support.py install|uninstall",
-              file=sys.stderr)
+    if len(sys.argv) < MIN_ARGS:
+        sys.stderr.write("usage: install_support.py install|uninstall\n")
         return 2
     action = sys.argv[1]
     if action == "install":
@@ -79,7 +77,7 @@ def main():
     elif action == "uninstall":
         do_uninstall()
     else:
-        print(f"unknown action: {action}", file=sys.stderr)
+        sys.stderr.write(f"unknown action: {action}\n")
         return 2
     return 0
 

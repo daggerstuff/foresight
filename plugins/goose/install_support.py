@@ -12,6 +12,7 @@ import shutil
 import sys
 
 EXT_NAME = "foresight"
+MIN_ARGS = 2
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 AGENTS_PLUGINS_DIR = os.path.join(os.path.expanduser("~"), ".agents", "plugins")
@@ -23,10 +24,14 @@ PROFILE = os.path.join(os.path.expanduser("~"), ".profile")
 
 GUARDRAILS_CONTENT = """## Foresight Persistent Memory (Goose)
 You have access to the Foresight persistent memory system (MCP server `foresight`).
-1. Apply any [FORESIGHT CONTINUITY CONTEXT] memories and standing preferences injected above naturally.
-2. At the start of new tasks, on topic shifts, or before non-trivial planning/coding, call `inject_context` with the current subject.
-3. Continuous in-flight capture: store key decisions, bug fixes, operational findings, and user preferences immediately via `capture_in_flight_memory` or `manage_memories`.
-4. When the user states a preference or makes a decision, persist it immediately via `manage_context_blocks` or `manage_memories`.
+1. Apply any [FORESIGHT CONTINUITY CONTEXT] memories and standing preferences injected above
+   naturally.
+2. At the start of new tasks, on topic shifts, or before non-trivial planning/coding, call
+   `inject_context` with the current subject.
+3. Continuous in-flight capture: store key decisions, bug fixes, operational findings, and user
+   preferences immediately via `capture_in_flight_memory` or `manage_memories`.
+4. When the user states a preference or makes a decision, persist it immediately via
+   `manage_context_blocks` or `manage_memories`.
 """
 
 # A hand-rolled minimal YAML emitter/parser for the small subset goose uses.
@@ -61,9 +66,7 @@ def _emit_ext(mcp_url):
 
 
 def config_path():
-    return os.environ.get(
-        "GOOSE_CONFIG", os.path.expanduser("~/.config/goose/config.yaml")
-    )
+    return os.environ.get("GOOSE_CONFIG", os.path.expanduser("~/.config/goose/config.yaml"))
 
 
 def _split_sections(content):
@@ -72,10 +75,9 @@ def _split_sections(content):
     # Find a line whose first non-space char is the section, at indent 0.
     for i, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith("extensions:") and not stripped.startswith("extensions-"):
-            # ensure not nested (indent 0)
-            if not line[:1].isspace() or line[:1] == "":
-                return lines[:i], lines[i:]
+        # Top-level `extensions:` only: not `extensions-*`, not indented.
+        if stripped.startswith("extensions:") and not stripped.startswith("extensions-") and not line[:1].isspace():
+            return lines[:i], lines[i:]
     return lines, None
 
 
@@ -85,7 +87,7 @@ def do_install(mcp_url):
     if not os.path.exists(path):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("extensions:\n" + _emit_ext(mcp_url))
-        print(f"  ✓ Created {path} with foresight extension")
+        sys.stdout.write(f"  ✓ Created {path} with foresight extension\n")
         do_install_hooks()
         return
 
@@ -93,7 +95,7 @@ def do_install(mcp_url):
         content = fh.read()
 
     if "name: foresight" in content and "type: streamable_http" in content:
-        print(f"  · foresight extension already in {path} (skipping)")
+        sys.stdout.write(f"  · foresight extension already in {path} (skipping)\n")
         do_install_hooks()
         return
 
@@ -108,7 +110,7 @@ def do_install(mcp_url):
 
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(new)
-    print(f"  ✓ Registered foresight extension in {path}")
+    sys.stdout.write(f"  ✓ Registered foresight extension in {path}\n")
     do_install_hooks()
 
 
@@ -122,12 +124,12 @@ def do_uninstall():
     path = config_path()
     do_uninstall_hooks()
     if not os.path.exists(path):
-        print(f"  · no goose config at {path}")
+        sys.stdout.write(f"  · no goose config at {path}\n")
         return
     with open(path, encoding="utf-8") as fh:
         content = fh.read()
     if "name: foresight" not in content:
-        print(f"  · foresight extension not present in {path}")
+        sys.stdout.write(f"  · foresight extension not present in {path}\n")
         return
     lines = content.splitlines(keepends=True)
     out = []
@@ -155,7 +157,7 @@ def do_uninstall():
     new = "".join(out)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(new)
-    print(f"  ✓ Removed foresight extension from {path}")
+    sys.stdout.write(f"  ✓ Removed foresight extension from {path}\n")
 
 
 def _copy_tree(src, dst):
@@ -187,7 +189,7 @@ def _remove_env_line(path, line):
         return
     with open(path, encoding="utf-8") as fh:
         lines = fh.readlines()
-    kept = [l for l in lines if line not in l]
+    kept = [ln for ln in lines if line not in ln]
     if len(kept) == len(lines):
         return
     with open(path, "w", encoding="utf-8") as fh:
@@ -197,7 +199,7 @@ def _remove_env_line(path, line):
 def do_install_hooks():
     src = os.path.join(PLUGIN_DIR, "hooks-agent")
     if not os.path.isdir(src):
-        print("  · hooks-agent dir missing; skipping hooks install")
+        sys.stdout.write("  · hooks-agent dir missing; skipping hooks install\n")
         return
     _copy_tree(src, HOOKS_DEST)
     sdk_src = os.path.join(PLUGIN_DIR, "..", "sdk", "python", "foresight_plugin_sdk.py")
@@ -212,7 +214,7 @@ def do_install_hooks():
     _set_env_line(PROFILE, 'export GOOSE_MOIM_MESSAGE_FILE="$HOME/.config/goose/foresight-guardrails.txt"')
     os.makedirs(ENVIRON_D_DIR, exist_ok=True)
     _set_env_line(ENVIRON_D_FILE, "GOOSE_MOIM_MESSAGE_FILE=$HOME/.config/goose/foresight-guardrails.txt")
-    print("  ✓ Installed goose hooks plugin + MOIM guardrails")
+    sys.stdout.write("  ✓ Installed goose hooks plugin + MOIM guardrails\n")
 
 
 def do_uninstall_hooks():
@@ -222,12 +224,12 @@ def do_uninstall_hooks():
         os.remove(GUARDRAILS_PATH)
     _remove_env_line(PROFILE, "GOOSE_MOIM_MESSAGE_FILE")
     _remove_env_line(ENVIRON_D_FILE, "GOOSE_MOIM_MESSAGE_FILE")
-    print("  ✓ Removed goose hooks plugin + MOIM env")
+    sys.stdout.write("  ✓ Removed goose hooks plugin + MOIM env\n")
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: install_support.py install|uninstall", file=sys.stderr)
+    if len(sys.argv) < MIN_ARGS:
+        sys.stderr.write("usage: install_support.py install|uninstall\n")
         return 2
     action = sys.argv[1]
     if action == "install":
@@ -236,7 +238,7 @@ def main():
     elif action == "uninstall":
         do_uninstall()
     else:
-        print(f"unknown action: {action}", file=sys.stderr)
+        sys.stderr.write(f"unknown action: {action}\n")
         return 2
     return 0
 
