@@ -1,0 +1,26 @@
+plugins/sdk/python/foresight_plugin_sdk.py
+  h_07d84030f79d30 822,824,832-833,838
+plugins/sdk/python/tests/test_plugin_sdk.py
+  h_07d84030f79d30 764-765,769,771
+plugins/sdk/typescript/src/index.ts
+  h_07d84030f79d30 647,653,657
+plugins/sdk/typescript/tests/index.test.ts
+  h_07d84030f79d30 679,682,685
+plugins/telemetry/README.md
+  h_07d84030f79d30 15,17,20
+plugins/telemetry/samples/hook-status-line.txt
+  h_07d84030f79d30 1
+plugins/telemetry/samples/hook-system-message.json
+  h_07d84030f79d30 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e303b8c6f2a8d72b161e7964990341270fdb2d1",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
