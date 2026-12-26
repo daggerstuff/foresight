@@ -12,6 +12,7 @@ import shutil
 import sys
 
 SERVER_NAME = "foresight"
+MIN_ARGS = 2
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 RULES_DIR = os.path.join(os.path.expanduser("~"), ".cursor", "rules")
@@ -20,9 +21,7 @@ RULES_SRC = os.path.join(PLUGIN_DIR, "rules", "foresight.md")
 
 
 def config_path():
-    return os.environ.get(
-        "CURSOR_MCP", os.path.expanduser("~/.cursor/mcp.json")
-    )
+    return os.environ.get("CURSOR_MCP", os.path.expanduser("~/.cursor/mcp.json"))
 
 
 def do_install(mcp_url):
@@ -43,14 +42,14 @@ def do_install(mcp_url):
         servers = {}
         data["mcpServers"] = servers
     if SERVER_NAME in servers:
-        print(f"  · foresight already registered in {path} (skipping)")
+        sys.stdout.write(f"  · foresight already registered in {path} (skipping)\n")
         do_install_rules()
         return
     servers[SERVER_NAME] = {"url": mcp_url, "type": "http"}
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
         fh.write("\n")
-    print(f"  ✓ Registered foresight MCP server in {path}")
+    sys.stdout.write(f"  ✓ Registered foresight MCP server in {path}\n")
     do_install_rules()
 
 
@@ -58,39 +57,39 @@ def do_uninstall():
     path = config_path()
     do_uninstall_rules()
     if not os.path.exists(path):
-        print(f"  · no cursor mcp config at {path}")
+        sys.stdout.write(f"  · no cursor mcp config at {path}\n")
         return
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     servers = data.get("mcpServers", {})
     if SERVER_NAME not in servers:
-        print(f"  · foresight server not present in {path}")
+        sys.stdout.write(f"  · foresight server not present in {path}\n")
         return
     del servers[SERVER_NAME]
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
         fh.write("\n")
-    print(f"  ✓ Removed foresight MCP server from {path}")
+    sys.stdout.write(f"  ✓ Removed foresight MCP server from {path}\n")
 
 
 def do_install_rules():
     if not os.path.exists(RULES_SRC):
-        print("  · rules/foresight.md missing; skipping rules install")
+        sys.stdout.write("  · rules/foresight.md missing; skipping rules install\n")
         return
     os.makedirs(RULES_DIR, exist_ok=True)
     shutil.copy2(RULES_SRC, RULES_DEST)
-    print(f"  ✓ Installed Cursor rule {RULES_DEST}")
+    sys.stdout.write(f"  ✓ Installed Cursor rule {RULES_DEST}\n")
 
 
 def do_uninstall_rules():
     if os.path.exists(RULES_DEST):
         os.remove(RULES_DEST)
-        print(f"  ✓ Removed Cursor rule {RULES_DEST}")
+        sys.stdout.write(f"  ✓ Removed Cursor rule {RULES_DEST}\n")
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: install_support.py install|uninstall", file=sys.stderr)
+    if len(sys.argv) < MIN_ARGS:
+        sys.stderr.write("usage: install_support.py install|uninstall\n")
         return 2
     action = sys.argv[1]
     if action == "install":
@@ -99,7 +98,7 @@ def main():
     elif action == "uninstall":
         do_uninstall()
     else:
-        print(f"unknown action: {action}", file=sys.stderr)
+        sys.stderr.write(f"unknown action: {action}\n")
         return 2
     return 0
 

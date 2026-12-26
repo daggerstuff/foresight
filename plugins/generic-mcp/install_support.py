@@ -31,19 +31,14 @@ def _render(format_name: str, mcp_url: str, api_key: str) -> str:
 
     if format_name == "json":
         txt = (TEMPLATES / "foresight.mcp.json").read_text(encoding="utf-8")
-        headers_src = (
-            f'{{\n        "Authorization": "Bearer {api_key}"\n      }}' if headers else "{}"
-        )
+        headers_src = f'{{\n        "Authorization": "Bearer {api_key}"\n      }}' if headers else "{}"
         return txt.replace("{MCP_URL}", mcp_url).replace("{HEADERS}", headers_src)
 
     if format_name == "toml":
         txt = (TEMPLATES / "codex.toml").read_text(encoding="utf-8")
         http_headers = ""
         if headers:
-            http_headers = (
-                "[mcp_servers.foresight.http_headers]\n"
-                f'Authorization = "Bearer {api_key}"\n'
-            )
+            http_headers = f'[mcp_servers.foresight.http_headers]\nAuthorization = "Bearer {api_key}"\n'
         return txt.replace("{MCP_URL}", mcp_url).replace("{HTTP_HEADERS}", http_headers)
 
     # yaml

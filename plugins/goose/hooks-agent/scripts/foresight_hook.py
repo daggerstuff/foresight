@@ -86,12 +86,7 @@ def _inject_and_emit(text, client):
     except Exception:
         return
     if recall and recall.strip():
-        sys.stdout.write(
-            "\n".join(
-                (RECALL_BLOCK_START, recall.strip(), RECALL_BLOCK_END)
-            )
-            + "\n"
-        )
+        sys.stdout.write("\n".join((RECALL_BLOCK_START, recall.strip(), RECALL_BLOCK_END)) + "\n")
 
 
 def handle_user_prompt_submit(data, client):
