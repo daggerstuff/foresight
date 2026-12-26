@@ -51,7 +51,7 @@ uv run foresight doctor
 | `FORESIGHT_HOST`                       | _Optional_  | FastMCP streamable HTTP server bind host.                                                  | `127.0.0.1`                   |
 | `FORESIGHT_PORT`                       | _Optional_  | FastMCP streamable HTTP server listen port.                                                | `8764`                        |
 | `FASTMCP_STATELESS_HTTP`               | _Optional_  | Set `1` for stateless HTTP to avoid 404 "Session expired" on server restarts.              | `1` (in systemd/scripts)      |
-| `FORESIGHT_ALLOW_UNAUTHENTICATED`      | _Optional_  | Set `1` for local agent tooling without per-request bearer tokens.                         | `0` (enforce auth if set)     |
+| `FORESIGHT_ALLOW_UNAUTHENTICATED`      | _Optional_  | Set `1` for local agent tooling without per-request bearer tokens. Only honored when bound to a loopback host; a network-facing bind always enforces auth. | `0` (enforce auth if set)     |
 | `FORESIGHT_LLM_PROVIDER`               | _Optional_  | LLM provider for synthesis/reflection (`openai`, `anthropic`, `gemini`, `ollama`, `vllm`). | `none`                        |
 | `FORESIGHT_LLM_API_KEY`                | _Optional_  | API key for the chosen LLM provider.                                                       | _(none)_                      |
 | `FORESIGHT_LLM_MODEL`                  | _Optional_  | Model identifier override (e.g. `claude-3-5-sonnet-latest`, `gpt-4o`).                     | Provider default              |

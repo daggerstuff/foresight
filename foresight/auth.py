@@ -5,11 +5,13 @@ Provides API key-based authentication with secure password hashing.
 
 import contextvars
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
+import socket
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -97,12 +99,53 @@ def _env_truthy(value: str | None) -> bool:
     return value.lower() in {"1", "true", "yes", "on"}
 
 
+class _BindState:
+    """Mutable module state for the auth gate."""
+
+    host: str | None = None
+
+
+def set_bind_host(host: str | None) -> None:
+    """Record the interface the HTTP surface is bound to.
+
+    ``_should_require_api_key`` consults this to restrict the
+    ``FORESIGHT_ALLOW_UNAUTHENTICATED`` escape hatch to loopback binds. The
+    server's ``main()`` sets it from its resolved transport host; when unset,
+    the ``FORESIGHT_HOST`` env var (or the ``127.0.0.1`` default) is used.
+    """
+    _BindState.host = host
+
+
+def _host_is_loopback(host: str) -> bool:
+    """Return True if ``host`` resolves to a loopback address."""
+    unclean = (host or "").strip().lower()
+    if unclean in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        return ipaddress.ip_address(unclean).is_loopback
+    except ValueError:
+        pass
+    try:
+        return socket.gethostbyname(unclean).startswith("127.")
+    except socket.gaierror:
+        return False
+
+
 def _should_require_api_key() -> bool:
-    """Require API keys by default unless an explicit local override disables it."""
+    """Require API keys by default unless an explicit local override disables it.
+
+    The ``FORESIGHT_ALLOW_UNAUTHENTICATED`` escape hatch is honored only when
+    the effective bind host is loopback. A non-loopback (network-facing) bind
+    always requires auth, so deploying with the flag set cannot silently expose
+    an unauthenticated service.
+    """
     explicit = os.environ.get("FORESIGHT_REQUIRE_API_KEY")
     if explicit is not None:
         return _env_truthy(explicit)
-    return not _env_truthy(os.environ.get("FORESIGHT_ALLOW_UNAUTHENTICATED"))
+    if not _env_truthy(os.environ.get("FORESIGHT_ALLOW_UNAUTHENTICATED")):
+        return True
+    host = _BindState.host or os.environ.get("FORESIGHT_HOST", "127.0.0.1")
+    return not _host_is_loopback(host)
 
 
 def _parse_db_timestamp(value: str | None) -> datetime | None:

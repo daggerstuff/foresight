@@ -45,12 +45,14 @@ from .auth import (
     AuthMiddleware,
     OAuthCallerMiddleware,
     Role,
+    _env_truthy,
     _should_require_api_key,
     auth_enforced,
     caller_is_readonly,
     get_auth_manager,
     get_caller_role,
     get_caller_user_id,
+    set_bind_host,
 )
 from .auth_oauth import ForesightOAuthProvider, OAuthEndpointOptions
 from .backend import RedisCompanion, create_backend
@@ -8263,6 +8265,57 @@ def _run_scheduled_maintenance_gc() -> None:
     logger.info("Maintenance/GC cycle complete")
 
 
+def _record_bind_host_and_warn(host: str) -> None:
+    """Record the effective HTTP bind host and warn about auth-gate status.
+
+    The ``FORESIGHT_ALLOW_UNAUTHENTICATED`` escape hatch only disables API-key
+    auth on loopback binds; when the host is network-facing the flag is
+    ignored and auth stays enforced. Either way we log a prominent notice so a
+    misdeployment is visible at startup.
+    """
+    set_bind_host(host)
+    if not _should_require_api_key():
+        logger.warning(
+            "API key auth DISABLED (FORESIGHT_ALLOW_UNAUTHENTICATED=1) on "
+            "loopback host %r — do not expose this instance beyond the local "
+            "machine",
+            host,
+        )
+    elif _env_truthy(os.environ.get("FORESIGHT_ALLOW_UNAUTHENTICATED")):
+        logger.warning(
+            "FORESIGHT_ALLOW_UNAUTHENTICATED is set but IGNORED: host %r is "
+            "not loopback, so API key auth stays enforced",
+            host,
+        )
+
+
+def _run_transport(host: str | None, port: int | None) -> None:
+    """Run the MCP server on the chosen transport.
+
+    Streamable HTTP (full HTTP, stateless request/response) is used when a
+    port is set; otherwise stdio. ``stateless_http=True`` keeps the server
+    stateless: HTTP MCP clients (e.g. the Copilot CLI transport) cache the
+    Mcp-Session-Id from the initial handshake and never re-handshake, so any
+    server restart that wipes the in-memory session dict would strand the
+    client with 404 "Session expired" errors until the client is restarted.
+    Stateless mode skips session tracking entirely, making server restarts
+    safe.
+    """
+    transport_port = port if port is not None else os.environ.get("FORESIGHT_PORT")
+    if transport_port is not None:
+        transport_host = host if host is not None else os.environ.get("FORESIGHT_HOST", "127.0.0.1")
+        _record_bind_host_and_warn(transport_host)
+        mcp.run(
+            transport="streamable-http",
+            host=transport_host,
+            port=int(transport_port),
+            stateless_http=True,
+            show_banner=False,
+        )
+    else:
+        mcp.run(show_banner=False)
+
+
 def main(host: str | None = None, port: int | None = None) -> None:
     """Start the Foresight MCP server.
 
@@ -8360,23 +8413,8 @@ def main(host: str | None = None, port: int | None = None) -> None:
         ws_thread = threading.Thread(target=_run_ws_in_thread, daemon=True, name="foresight-websocket")
         ws_thread.start()
 
-    # Determine transport: streamable-http (full HTTP, stateless request/response) when port is set, stdio otherwise.
-    # stateless_http=True keeps the server stateless: HTTP MCP clients (e.g. the Copilot CLI transport) cache the
-    # Mcp-Session-Id from the initial handshake and never re-handshake, so any server restart that wipes the
-    # in-memory session dict would strand the client with 404 "Session expired" errors until the client is
-    # restarted. Stateless mode skips session tracking entirely, making server restarts safe.
-    transport_port = port if port is not None else os.environ.get("FORESIGHT_PORT")
-    if transport_port is not None:
-        transport_host = host if host is not None else os.environ.get("FORESIGHT_HOST", "127.0.0.1")
-        mcp.run(
-            transport="streamable-http",
-            host=transport_host,
-            port=int(transport_port),
-            stateless_http=True,
-            show_banner=False,
-        )
-    else:
-        mcp.run(show_banner=False)
+    # Determine transport: streamable-http when port is set, stdio otherwise.
+    _run_transport(host, port)
 
 
 # =============================================================================

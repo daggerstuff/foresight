@@ -15,6 +15,13 @@ from foresight import server as server_module
 from foresight.auth import AuthManager, AuthMiddleware, OAuthCallerMiddleware, Role
 
 
+@pytest.fixture(autouse=True)
+def _reset_bind_host():
+    auth_module.set_bind_host(None)
+    yield
+    auth_module.set_bind_host(None)
+
+
 def _tool_result_is_error(result) -> bool:
     """Auth failures must set the result's ``is_error`` flag.
 
@@ -68,6 +75,34 @@ def test_api_key_authentication_defaults_to_required(monkeypatch):
 def test_allow_unauthenticated_env_disables_api_key_requirement(monkeypatch):
     monkeypatch.delenv("FORESIGHT_REQUIRE_API_KEY", raising=False)
     monkeypatch.setenv("FORESIGHT_ALLOW_UNAUTHENTICATED", "true")
+    monkeypatch.delenv("FORESIGHT_HOST", raising=False)
+
+    assert auth_module._should_require_api_key() is False
+
+
+def test_allow_unauthenticated_ignored_on_non_loopback_bind_host(monkeypatch):
+    monkeypatch.delenv("FORESIGHT_REQUIRE_API_KEY", raising=False)
+    monkeypatch.setenv("FORESIGHT_ALLOW_UNAUTHENTICATED", "true")
+    monkeypatch.delenv("FORESIGHT_HOST", raising=False)
+    auth_module.set_bind_host("0.0.0.0")
+
+    assert auth_module._should_require_api_key() is True
+
+
+def test_allow_unauthenticated_honored_on_loopback_bind_host(monkeypatch):
+    monkeypatch.delenv("FORESIGHT_REQUIRE_API_KEY", raising=False)
+    monkeypatch.setenv("FORESIGHT_ALLOW_UNAUTHENTICATED", "true")
+    monkeypatch.delenv("FORESIGHT_HOST", raising=False)
+    auth_module.set_bind_host("127.0.0.1")
+
+    assert auth_module._should_require_api_key() is False
+
+
+def test_allow_unauthenticated_honored_on_loopback_env_host(monkeypatch):
+    monkeypatch.delenv("FORESIGHT_REQUIRE_API_KEY", raising=False)
+    monkeypatch.setenv("FORESIGHT_ALLOW_UNAUTHENTICATED", "true")
+    monkeypatch.setenv("FORESIGHT_HOST", "127.0.0.1")
+    auth_module.set_bind_host(None)
 
     assert auth_module._should_require_api_key() is False
 
