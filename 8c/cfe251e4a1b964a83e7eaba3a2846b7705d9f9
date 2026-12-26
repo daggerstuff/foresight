@@ -1,0 +1,14 @@
+tests/test_rest_api.py
+  h_07d84030f79d30 14,58-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ccfe251e4a1b964a83e7eaba3a2846b7705d9f9",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
