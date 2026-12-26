@@ -761,14 +761,14 @@ class TestScrubbing:
 
 class TestMarkersAndGating:
     def test_format_recall_marker(self):
-        assert sdk.format_recall_marker(4, 2, 38.2) == "[FORESIGHT] recall: 4 memories, 2 blocks · 38ms"
-        assert sdk.format_recall_marker(0) == "[FORESIGHT] recall: 0 memories, 0 blocks"
+        assert sdk.format_recall_marker(4, 2, 38.2) == "[FORESIGHT] recall · 4 memories · 2 blocks · 38ms"
+        assert sdk.format_recall_marker(0) == "[FORESIGHT] recall · 0 memories · 0 blocks"
 
     def test_format_capture_marker(self):
         assert sdk.format_capture_marker(2, "decision, preference") == (
-            "[FORESIGHT] captured 2 items (decision, preference)"
+            "[FORESIGHT] captured · 2 items · decision, preference"
         )
-        assert sdk.format_capture_marker(1) == "[FORESIGHT] captured 1 items"
+        assert sdk.format_capture_marker(1) == "[FORESIGHT] captured · 1 items"
 
     def test_gating_threshold_prefers_env_over_saved(self, monkeypatch):
         expected = 0.03

@@ -644,17 +644,17 @@ export function formatRecallMarker(
   blocks = 0,
   latencyMs?: number,
 ): string {
-  let line = `[FORESIGHT] recall: ${memories} memories, ${blocks} blocks`
+  let line = `[FORESIGHT] recall · ${memories} memories · ${blocks} blocks`
   if (latencyMs !== undefined) line += ` · ${Math.round(latencyMs)}ms`
   return line
 }
 
 export function formatCaptureMarker(items: number, kinds = ''): string {
-  return `[FORESIGHT] captured ${items} items${kinds ? ` (${kinds})` : ''}`
+  return `[FORESIGHT] captured · ${items} items${kinds ? ` · ${kinds}` : ''}`
 }
 
 export function formatGatedMarker(threshold: number): string {
-  return `[FORESIGHT] recall gated (score <${threshold}) — directives only`
+  return `[FORESIGHT] recall gated · score <${threshold} · directives only`
 }
 
 export function gatingEnabled(

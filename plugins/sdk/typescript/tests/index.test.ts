@@ -676,13 +676,13 @@ describe('scrubbing, markers, gating, recall', () => {
 
   it('formatRecallMarker and formatCaptureMarker follow the telemetry standard', () => {
     expect(formatRecallMarker(4, 2, 38.2)).toBe(
-      '[FORESIGHT] recall: 4 memories, 2 blocks · 38ms',
+      '[FORESIGHT] recall · 4 memories · 2 blocks · 38ms',
     )
     expect(formatCaptureMarker(2, 'decision, preference')).toBe(
-      '[FORESIGHT] captured 2 items (decision, preference)',
+      '[FORESIGHT] captured · 2 items · decision, preference',
     )
     expect(formatGatedMarker(0.015)).toBe(
-      '[FORESIGHT] recall gated (score <0.015) — directives only',
+      '[FORESIGHT] recall gated · score <0.015 · directives only',
     )
   })
 

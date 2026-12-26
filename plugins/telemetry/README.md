@@ -12,12 +12,12 @@ only by default** — see §3 privacy rules.
 
 | Marker kind | Where it appears | Format |
 | --- | --- | --- |
-| **Recall badge / status line** | Agent status line, hook stdout preamble, plugin UI chip | `[FORESIGHT] recall: <n> memories, <m> blocks · <latency>ms` |
+| **Recall badge / status line** | Agent status line, hook stdout preamble, plugin UI chip | `[FORESIGHT] recall · <n> memories · <m> blocks · <latency>ms` |
 | **Injection block** | Prompt/context injection (already shipped) | `[FORESIGHT CONTINUITY CONTEXT] … [/FORESIGHT CONTINUITY CONTEXT]` |
-| **Capture confirmation** | Hook `systemMessage`, toast, status line | `[FORESIGHT] captured <n> items (<kinds>)` — counts/kinds only |
+| **Capture confirmation** | Hook `systemMessage`, toast, status line | `[FORESIGHT] captured · <n> items · <kinds>` — counts/kinds only |
 | **Write-back nudge** | Hook `systemMessage` JSON (Claude Stop convention) | `{"systemMessage": "[FORESIGHT WRITE-BACK] …"}` |
 | **Doctor/status line** | `foresight doctor`, plugin health UI | `foresight: plugin=<id> surface=<s> events_24h=<n> last_error=<bool>` |
-| **Gated recall notice** | When gated recall suppresses injection (FOR-1) | `[FORESIGHT] recall gated (score <threshold) — directives only` |
+| **Gated recall notice** | When gated recall suppresses injection (FOR-1) | `[FORESIGHT] recall gated · score <threshold · directives only` |
 
 Rules for all markers:
 

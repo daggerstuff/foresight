@@ -819,9 +819,9 @@ def cache_pop(
 
 
 def format_recall_marker(memories: int, blocks: int = 0, latency_ms: float | None = None) -> str:
-    """One-line benefit marker: ``[FORESIGHT] recall: <n> memories, <m> blocks · <ms>ms``."""
+    """One-line benefit marker: ``[FORESIGHT] recall · <n> memories · <m> blocks · <ms>ms``."""
     parts = [f"{memories} memories", f"{blocks} blocks"]
-    line = f"[FORESIGHT] recall: {', '.join(parts)}"
+    line = f"[FORESIGHT] recall · {' · '.join(parts)}"
     if latency_ms is not None:
         line += f" · {latency_ms:.0f}ms"
     return line
@@ -829,13 +829,13 @@ def format_recall_marker(memories: int, blocks: int = 0, latency_ms: float | Non
 
 def format_capture_marker(items: int, kinds: str = "") -> str:
     """One-line capture confirmation: counts and kinds only, never content."""
-    suffix = f" ({kinds})" if kinds else ""
-    return f"[FORESIGHT] captured {items} items{suffix}"
+    suffix = f" · {kinds}" if kinds else ""
+    return f"[FORESIGHT] captured · {items} items{suffix}"
 
 
 def format_gated_marker(threshold: float) -> str:
     """One-line gated-recall notice (FOR-1)."""
-    return f"[FORESIGHT] recall gated (score <{threshold:g}) — directives only"
+    return f"[FORESIGHT] recall gated · score <{threshold:g} · directives only"
 
 
 def gating_enabled(env: Mapping[str, str] | None = None) -> bool:
