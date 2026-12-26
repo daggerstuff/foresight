@@ -1,0 +1,20 @@
+DEPLOYMENT.md
+  h_07d84030f79d30 54
+foresight/auth.py
+  h_07d84030f79d30 8,14,102-133,135-141,145-148
+foresight/server.py
+  h_07d84030f79d30 48,55,8268-8318,8416-8417
+tests/test_auth.py
+  h_07d84030f79d30 18-24,78-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9c8f6ad9804ec528145e868f47c45961417cd3b2",
+  "prompts": {},
+  "humans": {
+    "h_07d84030f79d30": {
+      "author": "Dagger <dagger@pixelated.love>"
+    }
+  }
+}
