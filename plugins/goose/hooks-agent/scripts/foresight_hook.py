@@ -18,9 +18,16 @@ DEFAULT_SESSION_ID = "goose-session"
 
 
 def load_plugin_sdk():
+    """Import the shared Foresight plugin SDK (FOR-69).
+
+    Installed layout: install.sh copies foresight_plugin_sdk.py next to this
+    hook. Repo layout: plugins/sdk/python/. A missing SDK must never break the
+    host session — callers fall back to the inline handling below.
+    """
     here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:
-        sys.path.insert(0, here)
+    for candidate in (here, os.path.join(here, "..", "..", "..", "sdk", "python")):
+        if os.path.isdir(candidate) and candidate not in sys.path:
+            sys.path.insert(0, candidate)
     return importlib.import_module("foresight_plugin_sdk")
 
 
@@ -62,8 +69,33 @@ def _session_id(data):
     return DEFAULT_SESSION_ID
 
 
+RECALL_BLOCK_START = "[FORESIGHT CONTINUITY CONTEXT]"
+RECALL_BLOCK_END = "[/FORESIGHT CONTINUITY CONTEXT]"
+
+
+def _inject_and_emit(text, client):
+    """Recall continuity context for the prompt and surface the benefit marker.
+
+    Fail-safe like the rest of the hook: a down/absent server makes the SDK
+    return None and nothing is written, so goose's session is never disturbed.
+    """
+    if client is None or not text.strip():
+        return
+    try:
+        recall = client.inject_context(text[:8000])
+    except Exception:
+        return
+    if recall and recall.strip():
+        sys.stdout.write(
+            "\n".join(
+                (RECALL_BLOCK_START, recall.strip(), RECALL_BLOCK_END)
+            )
+            + "\n"
+        )
+
+
 def handle_user_prompt_submit(data, client):
-    """Capture the user prompt in-flight (scrubbed)."""
+    """Capture the user prompt in-flight and inject continuity context."""
     if client is None:
         return
     text = str(data.get("message") or data.get("text") or data.get("prompt") or "")
@@ -71,6 +103,7 @@ def handle_user_prompt_submit(data, client):
         return
     with suppress(Exception):
         client.capture_text(text[:4000], _session_id(data))
+    _inject_and_emit(text, client)
 
 
 def handle_session_end(data, client):

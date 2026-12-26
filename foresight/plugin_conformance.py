@@ -340,22 +340,28 @@ if (typeof plugin !== 'function') {
 const handlers = {}
 const fakeApi = { on(event, handler) { handlers[event] = handler } }
 let result
-const looksLikeOmp = isTs && target.includes('ohmypi')
-if (looksLikeOmp) {
-  plugin(fakeApi)
+let returned = plugin(fakeApi)
+if (returned && typeof returned.then === 'function') {
+  returned = await returned
+}
+// OMP-style host API (ohmypi, omo, ...): the plugin registers handlers on the
+// `pi` object (fakeApi.on). Hooks-object style (opencode, ...) returns an
+// object of named hooks instead. Prefer whichever actually registered handlers,
+// then fall back to the returned hooks object.
+if (Object.keys(handlers).length > 0) {
   if (handlers.before_agent_start) {
-    const returned = await handlers.before_agent_start(
+    const returnedFromHandler = await handlers.before_agent_start(
       {},
       { sessionId: 'probe', injectContext(t) { result = t } },
     )
-    if (!result && returned && returned.systemPrompt) {
-      result = Array.isArray(returned.systemPrompt)
-        ? returned.systemPrompt.join(String.fromCharCode(10))
-        : String(returned.systemPrompt)
+    if (!result && returnedFromHandler && returnedFromHandler.systemPrompt) {
+      result = Array.isArray(returnedFromHandler.systemPrompt)
+        ? returnedFromHandler.systemPrompt.join(String.fromCharCode(10))
+        : String(returnedFromHandler.systemPrompt)
     }
   }
 } else {
-  const hooks = await plugin({})
+  const hooks = returned ?? {}
   if (hooks && hooks['experimental.chat.system.transform']) {
     const output = { system: [] }
     await hooks['experimental.chat.system.transform']({ prompt: 'conformance probe' }, output)

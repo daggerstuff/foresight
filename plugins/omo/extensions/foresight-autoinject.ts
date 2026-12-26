@@ -326,13 +326,36 @@ function lastUserText(messages: any[]): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  // Standing directives once per agent start.
+  // Before the agent starts a turn: inject recall and append the marker block.
+  // Mirrors the ohmypi surface so the conformance probe and real host both see
+  // a genuine recall + `[FORESIGHT CONTINUITY CONTEXT]` benefit marker.
   pi.on("before_agent_start", async (event: any) => {
-    const prompt: string = event.systemPrompt ?? "";
-    if (prompt.includes("Foresight Persistent Memory Directives")) {
-      return { systemPrompt: prompt };
+    const promptFromEvent =
+      event && typeof event === "object"
+        ? String((event?.prompt as string) ?? (event?.userPrompt as string) ?? "")
+        : "";
+    const query = promptFromEvent.trim() || "active session goals and user preferences";
+    const hostPrompt =
+      event && typeof event === "object" && "systemPrompt" in event
+        ? (event as { systemPrompt?: unknown }).systemPrompt
+        : "";
+    const existing = Array.isArray(hostPrompt)
+      ? hostPrompt.map((part) => String(part))
+      : typeof hostPrompt === "string" && hostPrompt
+        ? [hostPrompt]
+        : [];
+
+    const result = await callInjectContext(query, loadCredentials());
+    if (result?.formatted) {
+      const block = `${RECALL_BLOCK_START}\n${result.formatted}\n${RECALL_BLOCK_END}`;
+      return { systemPrompt: [...existing, block] };
     }
-    return { systemPrompt: `${prompt}\n\n${AUTOCONTEXT_INSTRUCTIONS}\n` };
+    // Fallback: ensure the standing directives are present so the host is never
+    // left without Foresight instructions when recall is empty/unreachable.
+    if (!existing.some((part) => part.includes("Foresight Persistent Memory Directives"))) {
+      return { systemPrompt: [...existing, AUTOCONTEXT_INSTRUCTIONS] };
+    }
+    return { systemPrompt: existing };
   });
 
   // Per-turn recall injection as an extra system message.
